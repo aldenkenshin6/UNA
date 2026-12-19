@@ -1,6 +1,8 @@
 # Sensitive / local environment configuration (keep outside source control)
 appsettings.Local.json
 appsettings.*.local.json
+appsettings.Production.json
+appsettings.json
 
 # Build outputs
 bin/
