@@ -1,0 +1,490 @@
+@page "/focal/report"
+@inject ReportService Reports
+@inject ClientService Clients
+@inject ExportService Exports
+@inject FileSaveService FileSaver
+@inject ISessionContext Session
+@inject BreadcrumbService Breadcrumbs
+@inject NavigationManager Nav
+
+<AccessGuard RequiredRole="UserRole.FocalPerson">
+    <PageTitle>Accomplishment Report — UNA</PageTitle>
+
+    <div class="una-page-header">
+        <div>
+            <h1 class="una-page-title">Accomplishment Report</h1>
+            <p class="una-page-subtitle">Prepare, save as draft, submit, and export your CBSS accomplishment report.</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="/focal/report/history" class="btn btn-outline-primary">History</a>
+            <button type="button" class="btn btn-outline-secondary" disabled="@(_busy || _view is null)" @onclick="ExportExcelAsync">
+                Export Excel (.xlsx)
+            </button>
+            <button type="button" class="btn btn-outline-secondary" disabled="@(_busy || _view is null)" @onclick="ExportPdfAsync">
+                Export PDF
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_banner))
+    {
+        <div class="alert @(_bannerError ? "alert-danger" : "alert-success") d-flex justify-content-between align-items-center flex-wrap gap-2" role="status">
+            <div>@_banner</div>
+            @if (_showViewHistory)
+            {
+                <a href="/focal/report/history" class="btn btn-sm btn-una-primary">View History</a>
+            }
+        </div>
+    }
+
+    @if (_validationErrors.Count > 0)
+    {
+        <div class="alert alert-danger" role="alert">
+            <strong>Submission blocked — please complete the following:</strong>
+            <ul class="mb-0 mt-1">
+                @foreach (var err in _validationErrors) { <li>@err</li> }
+            </ul>
+        </div>
+    }
+
+    <div class="una-card una-card--accent">
+        <div class="una-card__body">
+            <div class="row g-3 align-items-end">
+                <div class="col-md-4">
+                    <label for="rep-period" class="form-label fw-semibold">Reporting Period</label>
+                    <select id="rep-period" class="form-select" value="@_period" @onchange="OnPeriodChangedAsync">
+                        @foreach (var p in _periods)
+                        {
+                            <option value="@p">@p</option>
+                        }
+                    </select>
+                </div>
+                @if (_view is not null)
+                {
+                    <div class="col-md-2">
+                        <div class="small text-muted fw-semibold">Reporting Type</div>
+                        <div class="fw-bold fs-6" style="color:var(--una-navy);">@_view.Type.Label()</div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="small text-muted fw-semibold">Focal Person / Sector</div>
+                        <div class="fw-semibold">@_view.FocalPersonName</div>
+                        <div class="small text-muted">@_view.Sector</div>
+                    </div>
+                    <div class="col-md-3 text-md-end">
+                        <div class="small text-muted fw-semibold mb-1">Report Status</div>
+                        @if (_view.Status is { } st)
+                        {
+                            <StatusBadge Report="st" />
+                        }
+                        else
+                        {
+                            <span class="una-badge una-badge--pending">Not Yet Saved</span>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
+    @if (_view is null)
+    {
+        <p class="text-muted">Loading report…</p>
+    }
+    else
+    {
+        @if (_view.IsReadOnly)
+        {
+            <div class="alert alert-info d-flex justify-content-between align-items-center flex-wrap gap-2" role="status">
+                <div>
+                    This <strong>@_view.Period</strong> report is <strong>@_view.Status!.Value.Label()</strong>
+                    @if (_view.SubmittedAt is { } sub) { <span> (Submitted @DateDisplay.LocalDate(sub))</span> }
+                    @if (_view.ApprovedAt is { } app) { <span> (Approved @DateDisplay.LocalDate(app) by @_view.ApprovedByName)</span> }
+                    and is read-only.
+                </div>
+                <a href="/focal/report/history" class="btn btn-sm btn-una-primary">View History</a>
+            </div>
+        }
+
+        <section aria-label="Complete report totals" class="una-kpi-grid">
+            <div class="una-kpi">
+                <div class="una-kpi__label">Total Clients Served</div>
+                <div class="una-kpi__value">@_view.TotalClients</div>
+                <div class="una-kpi__note">Complete report total</div>
+            </div>
+            <div class="una-kpi una-kpi--crimson">
+                <div class="una-kpi__label">Total Service Hours</div>
+                <div class="una-kpi__value">@_view.TotalServiceHours.ToString("0.##")</div>
+                <div class="una-kpi__note">Complete report total</div>
+            </div>
+            <div class="una-kpi una-kpi--success">
+                <div class="una-kpi__label">Cases Closed</div>
+                <div class="una-kpi__value">@_view.ClosedCases</div>
+            </div>
+            <div class="una-kpi una-kpi--warn">
+                <div class="una-kpi__label">Missing Client Remarks</div>
+                <div class="una-kpi__value">@_view.MissingRemarksCount</div>
+            </div>
+        </section>
+
+        <!-- Eligible Clients Table -->
+        <div class="una-card">
+            <div class="una-card__header">
+                <h2 class="una-card__title">Eligible Clients Included in Report</h2>
+                <span class="small text-muted">Click any client row to view case notes and edit individual remarks.</span>
+            </div>
+            <div class="una-card__body pb-2">
+                <div class="una-filters">
+                    <div class="una-filter-field" style="flex:2 1 220px;">
+                        <label for="rf-search">Search client name, PCN, or concern</label>
+                        <input id="rf-search" type="search" class="form-control" value="@_filter.Search" @oninput="OnSearchInput" placeholder="Filter table only…" />
+                    </div>
+                    <div class="una-filter-field">
+                        <label for="rf-status">Case Status</label>
+                        <select id="rf-status" class="form-select" value="@_statusFilter" @onchange="OnStatusFilter">
+                            <option value="">All Eligible Statuses</option>
+                            <option value="@CaseStatus.Confirmed">Confirmed</option>
+                            <option value="@CaseStatus.Closed">Closed</option>
+                        </select>
+                    </div>
+                    <div class="una-filter-field">
+                        <label for="rf-sector">Sector</label>
+                        <select id="rf-sector" class="form-select" value="@_filter.Sector" @onchange="OnSectorFilter">
+                            <option value="">All Sectors</option>
+                            @foreach (var opt in SectorCatalog.AssignableOptions) { <option value="@opt.StorageValue">@opt.DisplayLabel</option> }
+                        </select>
+                    </div>
+                    <div>
+                        <button type="button" class="btn btn-outline-secondary" @onclick="ClearFilters">Clear Filters</button>
+                    </div>
+                </div>
+
+                <div class="d-flex flex-wrap gap-3 small text-muted mb-2">
+                    <span>Filtered clients: <strong>@_filtered.FilteredCount</strong> of @_view.TotalClients</span>
+                    <span>Filtered service hours subtotal: <strong>@_filtered.FilteredServiceHours.ToString("0.##")</strong></span>
+                    <span class="ms-auto">Table filters do not change report totals or exports.</span>
+                </div>
+            </div>
+
+            @if (_filtered.Page.Items.Count == 0)
+            {
+                <div class="p-3">
+                    <div class="una-empty" role="status">
+                        @(_view.Entries.Count == 0
+                            ? "No confirmed or closed cases fall within this reporting period."
+                            : "No clients match the table filters.")
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="una-table-wrap">
+                    <table class="una-table">
+                        <thead>
+                            <tr>
+                                <th>PCN</th>
+                                <th>Client Name</th>
+                                <th>Sector</th>
+                                <th>Concern</th>
+                                <th>Status</th>
+                                <th class="text-end">Service Hours</th>
+                                <th>Individual Remarks</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var entry in _filtered.Page.Items)
+                            {
+                                var item = entry;
+                                <tr class="una-row-link"
+                                    tabindex="0"
+                                    role="button"
+                                    aria-label="Open details for @item.ClientName"
+                                    @onclick="() => OpenClientModalAsync(item)"
+                                    @onkeydown="(e) => OnRowKey(e, item)">
+                                    <td class="text-nowrap small fw-semibold">@(string.IsNullOrWhiteSpace(item.Pcn) ? "—" : item.Pcn)</td>
+                                    <td class="fw-semibold" style="color:var(--una-navy);">@item.ClientName</td>
+                                    <td>@item.Sector</td>
+                                    <td>@item.Concern</td>
+                                    <td><StatusBadge Case="item.Status" /></td>
+                                    <td class="text-end">@item.ServiceHours.ToString("0.##")</td>
+                                    <td><StatusBadge RemarksAdded="item.HasRemarks" /></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+
+            <PaginationBar Info="_filtered.Page.Info"
+                           AlwaysVisible="true"
+                           AriaLabel="Report clients pagination"
+                           OnPageChanged="OnPageChanged" />
+        </div>
+
+        <!-- Overall Focal Person Remarks & Workflow Actions -->
+        <div class="una-card">
+            <div class="una-card__header">
+                <h2 class="una-card__title">Overall Focal Person Remarks</h2>
+            </div>
+            <div class="una-card__body">
+                <label for="overall-remarks" class="form-label fw-semibold">
+                    Accomplishment Summary for @_view.Period
+                </label>
+                <textarea id="overall-remarks"
+                          rows="4"
+                          class="form-control"
+                          @bind="_overallRemarks"
+                          disabled="@_view.IsReadOnly"
+                          placeholder="Summarize caseload accomplishments, coordination with receiving offices, and outcomes…"></textarea>
+                <div class="form-text">
+                    Overall remarks may be empty when saving a draft, but are required before submitting the report.
+                </div>
+            </div>
+            <div class="una-card__header border-top bg-light justify-content-end">
+                <a href="/focal" class="btn btn-outline-secondary">Cancel</a>
+                @if (!_view.IsReadOnly)
+                {
+                    <button type="button" class="btn btn-outline-primary" disabled="@_busy" @onclick="SaveDraftAsync">
+                        Save as Draft
+                    </button>
+                    <button type="button" class="btn btn-una-crimson" disabled="@_busy" @onclick="SubmitAsync">
+                        Submit Report
+                    </button>
+                }
+            </div>
+        </div>
+
+        <!-- Individual Client Remarks Modal -->
+        <UnaModal @bind-IsOpen="_modalOpen"
+                  Title="@(_modalEntry?.ClientName ?? "Client Remarks")"
+                  Size="lg"
+                  DisableClose="_busy">
+            <ChildContent>
+                @if (_modalEntry is not null)
+                {
+                    @if (!string.IsNullOrWhiteSpace(_modalError))
+                    {
+                        <div class="alert alert-danger" role="alert">@_modalError</div>
+                    }
+                    <dl class="row mb-3">
+                        <dt class="col-sm-3">Client Name</dt><dd class="col-sm-9 fw-semibold">@_modalEntry.ClientName</dd>
+                        <dt class="col-sm-3">PCN</dt><dd class="col-sm-9">@(string.IsNullOrWhiteSpace(_modalEntry.Pcn) ? "—" : _modalEntry.Pcn)</dd>
+                        <dt class="col-sm-3">Sector</dt><dd class="col-sm-9">@_modalEntry.Sector</dd>
+                        <dt class="col-sm-3">Concern</dt><dd class="col-sm-9">@_modalEntry.Concern</dd>
+                        <dt class="col-sm-3">Case Status</dt><dd class="col-sm-9"><StatusBadge Case="_modalEntry.Status" /></dd>
+                        <dt class="col-sm-3">Service Hours</dt><dd class="col-sm-9">@_modalEntry.ServiceHours.ToString("0.##")</dd>
+                        <dt class="col-sm-3">Case Notes</dt><dd class="col-sm-9">@(string.IsNullOrWhiteSpace(_modalCaseNotes) ? "—" : _modalCaseNotes)</dd>
+                    </dl>
+
+                    <div class="mb-2">
+                        <label for="modal-client-remarks" class="form-label fw-semibold una-required">
+                            Individual Client Accomplishment Remarks
+                        </label>
+                        <textarea id="modal-client-remarks"
+                                  rows="4"
+                                  class="form-control"
+                                  @bind="_modalRemarks"
+                                  disabled="@(_view.IsReadOnly || _busy)"
+                                  placeholder="Describe the assistance delivered and case outcome for this client…"></textarea>
+                    </div>
+                }
+            </ChildContent>
+            <Footer>
+                <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="() => _modalOpen = false">
+                    Close
+                </button>
+                @if (!_view.IsReadOnly)
+                {
+                    <button type="button" class="btn btn-una-primary" disabled="@_busy" @onclick="SaveClientRemarksAsync">
+                        @(_busy ? "Saving…" : "Save Client Remarks")
+                    </button>
+                }
+            </Footer>
+        </UnaModal>
+    }
+</AccessGuard>
+
+@code {
+    private IReadOnlyList<string> _periods = Array.Empty<string>();
+    private string _period = "September 2025";
+    private ReportView? _view;
+    private string _overallRemarks = "";
+    private ReportClientFilter _filter = new() { PageSize = Paging.ManagementPageSize };
+    private string _statusFilter = "";
+    private FilteredEntries _filtered = new(new PagedResult<ReportEntry>(Array.Empty<ReportEntry>(), new PageInfo(1, Paging.ManagementPageSize, 0)), 0, 0);
+
+    private string? _banner;
+    private bool _bannerError;
+    private bool _showViewHistory;
+    private List<string> _validationErrors = new();
+    private bool _busy;
+
+    private bool _modalOpen;
+    private ReportEntry? _modalEntry;
+    private string _modalCaseNotes = "";
+    private string _modalRemarks = "";
+    private string? _modalError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Breadcrumbs.SetForRole(UserRole.FocalPerson, new BreadcrumbItem("Accomplishment Report", null));
+        _periods = Reports.GetPeriods();
+        if (!string.IsNullOrWhiteSpace(Session.SelectedReportPeriod) && _periods.Contains(Session.SelectedReportPeriod))
+            _period = Session.SelectedReportPeriod;
+        else if (_periods.Contains("September 2025"))
+            _period = "September 2025";
+        else if (_periods.Count > 0)
+            _period = _periods[0];
+
+        await LoadPeriodAsync();
+    }
+
+    private async Task LoadPeriodAsync()
+    {
+        Session.SelectedReportPeriod = _period;
+        _validationErrors.Clear();
+        var res = await Reports.GetReportAsync(_period);
+        if (!res.Success)
+        {
+            _bannerError = true;
+            _banner = res.Message;
+            _view = null;
+            return;
+        }
+        _view = res.Value!;
+        _overallRemarks = _view.OverallRemarks;
+        _showViewHistory = _view.IsReadOnly;
+        ApplyTableFilter();
+    }
+
+    private void ApplyTableFilter()
+    {
+        if (_view is null) return;
+        _filter.Status = Enum.TryParse<CaseStatus>(_statusFilter, out var st) ? st : null;
+        _filtered = ReportFilter.Apply(_view.Entries, _filter);
+        _filter.Page = _filtered.Page.Info.Page;
+    }
+
+    private async Task OnPeriodChangedAsync(ChangeEventArgs e)
+    {
+        _period = e.Value?.ToString() ?? _period;
+        _banner = null;
+        _filter.Page = 1;
+        await LoadPeriodAsync();
+    }
+
+    private void OnSearchInput(ChangeEventArgs e) { _filter.Search = e.Value?.ToString(); _filter.Page = 1; ApplyTableFilter(); }
+    private void OnStatusFilter(ChangeEventArgs e) { _statusFilter = e.Value?.ToString() ?? ""; _filter.Page = 1; ApplyTableFilter(); }
+    private void OnSectorFilter(ChangeEventArgs e) { _filter.Sector = e.Value?.ToString(); _filter.Page = 1; ApplyTableFilter(); }
+    private void ClearFilters() { _filter = new ReportClientFilter { PageSize = Paging.ManagementPageSize }; _statusFilter = ""; ApplyTableFilter(); }
+    private void OnPageChanged(int page) { _filter.Page = page; ApplyTableFilter(); }
+
+    private async Task OpenClientModalAsync(ReportEntry entry)
+    {
+        _modalEntry = entry;
+        _modalRemarks = entry.Remarks;
+        _modalError = null;
+        _modalCaseNotes = "";
+        var detail = await Clients.GetAsync(entry.ClientId);
+        if (detail.Success) _modalCaseNotes = detail.Value!.CaseNotes;
+        _modalOpen = true;
+    }
+
+    private Task OnRowKey(KeyboardEventArgs e, ReportEntry entry) =>
+        e.Key is "Enter" or " " ? OpenClientModalAsync(entry) : Task.CompletedTask;
+
+    private async Task SaveClientRemarksAsync()
+    {
+        if (_modalEntry is null || _busy) return;
+        _busy = true;
+        _modalError = null;
+        try
+        {
+            var res = await Reports.SaveClientRemarksAsync(_period, _modalEntry.ClientId, _modalRemarks);
+            if (!res.Success)
+            {
+                _modalError = res.Message;
+                return;
+            }
+            _modalOpen = false;
+            _bannerError = false;
+            _banner = $"Saved individual remarks for {_modalEntry.ClientName}.";
+            // Preserve unsaved overall remarks currently typed in the textarea.
+            var typedOverall = _overallRemarks;
+            await LoadPeriodAsync();
+            if (!_view!.IsReadOnly) _overallRemarks = typedOverall;
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task SaveDraftAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _validationErrors.Clear();
+        _banner = null;
+        try
+        {
+            var res = await Reports.SaveDraftAsync(_period, _overallRemarks);
+            if (!res.Success)
+            {
+                _bannerError = true;
+                _banner = res.Message;
+                return;
+            }
+            await LoadPeriodAsync();
+            _bannerError = false;
+            _banner = $"Draft saved for {_period}. It is now visible in Accomplishment History.";
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _validationErrors.Clear();
+        _banner = null;
+        try
+        {
+            var res = await Reports.SubmitAsync(_period, _overallRemarks);
+            if (!res.Success)
+            {
+                _validationErrors = res.Errors;
+                return;
+            }
+            await LoadPeriodAsync();
+            _bannerError = false;
+            _showViewHistory = true;
+            _banner = $"Accomplishment report for {_period} submitted successfully.";
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ExportExcelAsync()
+    {
+        _busy = true; _banner = null;
+        try
+        {
+            var res = await Exports.ExportFocalReportExcelAsync(_period);
+            if (!res.Success) { _bannerError = true; _banner = res.Message; return; }
+            var saved = await FileSaver.SaveAsync(res.Value!);
+            _bannerError = !saved.Saved;
+            _banner = saved.Message;
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ExportPdfAsync()
+    {
+        _busy = true; _banner = null;
+        try
+        {
+            var res = await Exports.ExportFocalReportPdfAsync(_period);
+            if (!res.Success) { _bannerError = true; _banner = res.Message; return; }
+            var saved = await FileSaver.SaveAsync(res.Value!);
+            _bannerError = !saved.Saved;
+            _banner = saved.Message;
+        }
+        finally { _busy = false; }
+    }
+}

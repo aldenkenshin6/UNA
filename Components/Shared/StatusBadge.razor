@@ -1,0 +1,51 @@
+@using UNAFinal.Core.Domain
+
+@if (Case is { } cs)
+{
+    <span class="una-badge @CaseCss(cs)">@cs.Label()</span>
+}
+else if (Report is { } rs)
+{
+    <span class="una-badge @ReportCss(rs)">@rs.Label()</span>
+}
+else if (Intake is { } iv)
+{
+    <span class="una-badge @IntakeCss(iv)">@iv.Label()</span>
+}
+else if (RemarksAdded is { } ra)
+{
+    <span class="una-passive-indicator @(ra ? "una-badge--remarks-added" : "una-badge--remarks-missing")">
+        @(ra ? "Remarks Added" : "Missing Remarks")
+    </span>
+}
+
+@code {
+    [Parameter] public CaseStatus? Case { get; set; }
+    [Parameter] public ReportStatus? Report { get; set; }
+    [Parameter] public IntakeWorkflowStatus? Intake { get; set; }
+    [Parameter] public bool? RemarksAdded { get; set; }
+
+    private static string CaseCss(CaseStatus s) => s switch
+    {
+        CaseStatus.PendingDocuments => "una-badge--pending",
+        CaseStatus.ReadyForIntake => "una-badge--ready",
+        CaseStatus.Referred => "una-badge--referred",
+        CaseStatus.InProgress => "una-badge--progress",
+        CaseStatus.Confirmed => "una-badge--confirmed",
+        _ => "una-badge--closed"
+    };
+
+    private static string ReportCss(ReportStatus s) => s switch
+    {
+        ReportStatus.Draft => "una-badge--draft",
+        ReportStatus.Submitted => "una-badge--submitted",
+        _ => "una-badge--approved"
+    };
+
+    private static string IntakeCss(IntakeWorkflowStatus s) => s switch
+    {
+        IntakeWorkflowStatus.Draft => "una-badge--draft",
+        IntakeWorkflowStatus.SubmittedForReview => "una-badge--submitted",
+        _ => "una-badge--approved"
+    };
+}

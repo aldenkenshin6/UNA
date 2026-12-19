@@ -1,0 +1,189 @@
+@page "/login"
+@implements IDisposable
+@inject AuthService Auth
+@inject ISessionContext Session
+@inject BreadcrumbService Breadcrumbs
+@inject NavigationManager Nav
+
+<PageTitle>Sign In — UNA (DSWD CBSS)</PageTitle>
+
+<div class="una-login-page">
+    <div class="una-login-bg"
+         style="background-image: url('@currentImage1'); opacity: @(activeLayer == 1 ? 1 : 0);"
+         aria-hidden="true"></div>
+    <div class="una-login-bg"
+         style="background-image: url('@currentImage2'); opacity: @(activeLayer == 2 ? 1 : 0);"
+         aria-hidden="true"></div>
+    <div class="una-login-scrim" aria-hidden="true"></div>
+
+    <div class="una-login-wrap">
+        <div class="una-login-card" role="main" aria-labelledby="login-heading">
+            <div class="una-login-header">
+                <div class="una-login-logo">
+                    <img src="/image/Logos/Logo1.png" alt="UNA — DSWD CBSS Logo" />
+                </div>
+                <h1 id="login-heading" class="una-login-title">UNA</h1>
+                <p class="una-login-subtitle">Unified Network Assistance</p>
+                <p class="una-login-tagline">A Data-Driven Client Management System</p>
+            </div>
+
+            <div class="una-login-tricolor" aria-hidden="true">
+                <span style="background:#0038A8;"></span>
+                <span style="background:#CE1126;"></span>
+                <span style="background:#FCD116;"></span>
+            </div>
+
+            <div class="una-login-body">
+                <div class="una-login-section">
+                    DSWD &mdash; Community-Based Services Section
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(_error))
+                {
+                    <div class="alert alert-danger py-2 small" role="alert">
+                        @_error
+                    </div>
+                }
+
+                <form @onsubmit="SubmitAsync" @onsubmit:preventDefault novalidate>
+                    <div class="mb-3">
+                        <label for="login-email" class="una-login-label">Email Address or Username</label>
+                        <input id="login-email"
+                               type="text"
+                               class="form-control una-login-input"
+                               autocomplete="username"
+                               @bind="_email"
+                               placeholder="Enter email address or username"
+                               disabled="@_busy" />
+                    </div>
+
+                    <div class="mb-4">
+                        <label for="login-password" class="una-login-label">Password</label>
+                        <div class="una-login-pw-wrap">
+                            <input id="login-password"
+                                   type="@(_showPassword ? "text" : "password")"
+                                   class="form-control una-login-input"
+                                   autocomplete="current-password"
+                                   @bind="_password"
+                                   placeholder="Enter password"
+                                   disabled="@_busy" />
+                            <button type="button"
+                                    class="una-login-eye"
+                                    aria-label="@(_showPassword ? "Hide password" : "Show password")"
+                                    @onclick="() => _showPassword = !_showPassword">
+                                @if (_showPassword)
+                                {
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/>
+                                        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/>
+                                        <line x1="1" y1="1" x2="23" y2="23"/>
+                                    </svg>
+                                }
+                                else
+                                {
+                                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                                        <circle cx="12" cy="12" r="3"/>
+                                    </svg>
+                                }
+                            </button>
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn una-login-submit" disabled="@_busy">
+                        @(_busy ? "Signing in…" : "Sign In →")
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <p class="una-login-caption">
+            DSWD-CBSS UNA System v1.0 &mdash; Authorized Personnel Only
+        </p>
+    </div>
+</div>
+
+@code {
+    private string[] images = new[] { "/image/1.jpg", "/image/2.jpg", "/image/3.jpg", "/image/4.jpg" };
+    private string currentImage1 = "/image/1.jpg";
+    private string currentImage2 = "/image/2.jpg";
+    private int activeLayer = 1;
+    private int index = 0;
+    private System.Threading.Timer? timer;
+    private bool _disposed;
+
+    private string _email = "";
+    private string _password = "";
+    private string? _error;
+    private bool _busy;
+    private bool _showPassword;
+
+    protected override void OnInitialized()
+    {
+        if (Session.CurrentUser is { } user)
+        {
+            Nav.NavigateTo(AuthService.HomeRoute(user), replace: true);
+            return;
+        }
+
+        timer = new System.Threading.Timer(ChangeBackground, null, 6000, 6000);
+    }
+
+    private void ChangeBackground(object? state)
+    {
+        if (_disposed) return;
+
+        index = (index + 1) % images.Length;
+        var nextImage = images[index];
+
+        if (activeLayer == 1)
+        {
+            currentImage2 = nextImage;
+            activeLayer = 2;
+        }
+        else
+        {
+            currentImage1 = nextImage;
+            activeLayer = 1;
+        }
+        _ = InvokeAsync(() =>
+        {
+            if (!_disposed) StateHasChanged();
+        });
+    }
+
+    private async Task SubmitAsync()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_email) || string.IsNullOrEmpty(_password))
+        {
+            _error = "Please enter your email address or username and password.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var res = await Auth.LoginAsync(_email, _password);
+            if (!res.Success)
+            {
+                _error = res.Message;
+                return;
+            }
+            var user = res.Value!;
+            Breadcrumbs.SetForRole(user.Role);
+            Nav.NavigateTo(AuthService.HomeRoute(user), replace: true);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        timer?.Dispose();
+        timer = null;
+    }
+}

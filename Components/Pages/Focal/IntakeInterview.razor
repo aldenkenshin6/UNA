@@ -1,0 +1,3239 @@
+@page "/focal/intake"
+@page "/focal/cases/{Id}/intake"
+@page "/focal/cases/{Id}/intake/{IntakeId}"
+@using System.Text.Json
+@using UNAFinal.Components.Pages.Focal.Intake
+@inject ClientService Clients
+@inject IntakeService Intakes
+@inject ISessionContext Session
+@inject BreadcrumbService Breadcrumbs
+@inject NavigationManager Nav
+
+<AccessGuard RequiredRole="UserRole.FocalPerson">
+    <NavigationLock ConfirmExternalNavigation="@HasUnsavedIntakeChanges"
+                    OnBeforeInternalNavigation="OnBeforeInternalNavigation" />
+    <PageTitle>New Intake (6-Step GIS) — UNA</PageTitle>
+
+    <div class="una-page-header">
+        <div>
+            <h1 class="una-page-title">
+                New Intake &mdash; DSWD Field Office XI (CBSS)
+            </h1>
+            <p class="una-page-subtitle">
+                @if (_client is not null && _intake is not null)
+                {
+                    <span>
+                        Client: <strong>@_client.DisplayName</strong> &middot;
+                        PCN: <strong>@(string.IsNullOrWhiteSpace(_client.Pcn) ? "—" : _client.Pcn)</strong> &middot;
+                        Intake ID: <strong>@(string.IsNullOrWhiteSpace(_intake.IntakeCode) ? "Pending" : _intake.IntakeCode)</strong> &middot;
+                        Status: <span class="badge text-bg-light border">@_intake.Status.Label()</span>
+                    </span>
+                }
+                else
+                {
+                    <span>Six-step intake workflow aligned to the DSWD Information Sheet and General Intake Sheet.</span>
+                }
+            </p>
+        </div>
+
+        <div class="d-flex flex-wrap gap-2">
+            @if (_visits.Count > 0)
+            {
+                <button type="button" class="btn btn-outline-secondary" @onclick="OpenVisitsModal">
+                    Visit History (@_visits.Count)
+                </button>
+            }
+            @if (_client is not null)
+            {
+                <a href="/focal/cases/@_client.Id" class="btn btn-outline-secondary">Back to Case Details</a>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_loadError))
+    {
+        <div class="alert alert-danger" role="alert">@_loadError</div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_successMessage))
+    {
+        <div class="alert alert-success d-flex justify-content-between align-items-center flex-wrap gap-2" role="status">
+            <div>@_successMessage</div>
+            @if (_client is not null && _intake?.Status == IntakeWorkflowStatus.SubmittedForReview)
+            {
+                <div class="d-flex flex-wrap gap-2">
+                    @if (_intake.Plan.OnwardReferral)
+                    {
+                        <a href="/focal/cases/@_client.Id/referral?intakeId=@_intake.Id" class="btn btn-sm btn-warning fw-semibold">
+                            Review &amp; Create Formal Referral &rarr;
+                        </a>
+                    }
+                    <button type="button" class="btn btn-sm btn-outline-success" @onclick="() => StartReturningVisitAsync(_client.Id)">
+                        Start New Visit for Client
+                    </button>
+                    <a href="/focal/cases/@_client.Id" class="btn btn-sm btn-una-primary">Case Details</a>
+                </div>
+            }
+        </div>
+    }
+
+    @if (_errors.Count > 0)
+    {
+        <div class="alert alert-danger" role="alert">
+            <strong>Please review the following before continuing:</strong>
+            <ul class="mb-0 mt-1">
+                @foreach (var err in _errors) { <li>@err</li> }
+            </ul>
+        </div>
+    }
+
+    @* Three Starting Actions Hub when no client/visit is active yet (/focal/intake) *@
+    @if (_client is null || _intake is null)
+    {
+        <div class="row g-3 mb-3">
+            <div class="col-md-4">
+                <a href="/focal/new-client" class="una-card una-card--accent h-100 text-decoration-none d-block" style="color:inherit;">
+                    <div class="una-card__body">
+                        <div class="badge bg-danger mb-2">Action 1</div>
+                        <h2 class="h5 fw-bold mb-1" style="color:var(--una-navy);">New Client</h2>
+                        <p class="small text-muted mb-2">
+                            Register a first-time client and complete existing sector-specific document verification. Details auto-populate into intake.
+                        </p>
+                        <span class="btn btn-sm btn-una-crimson">Register New Client &rarr;</span>
+                    </div>
+                </a>
+            </div>
+
+            <div class="col-md-4">
+                <div class="una-card una-card--accent h-100 @(_hubAction == "returning" ? "border-primary shadow-sm" : "")"
+                     style="cursor:pointer;"
+                     @onclick='() => SelectHubActionAsync("returning")'>
+                    <div class="una-card__body">
+                        <div class="badge bg-primary mb-2">Action 2</div>
+                        <h2 class="h5 fw-bold mb-1" style="color:var(--una-navy);">Returning Client</h2>
+                        <p class="small text-muted mb-2">
+                            Look up an existing client by PCN or Name &amp; Birthdate, reuse profile &amp; prior aid, and start a new visit.
+                        </p>
+                        <button type="button"
+                                class="btn btn-sm @(_hubAction == "returning" ? "btn-una-primary" : "btn-outline-primary")"
+                                @onclick='() => SelectHubActionAsync("returning")'
+                                @onclick:stopPropagation="true">
+                            Find Returning Client
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-4">
+                <div class="una-card una-card--accent h-100 @(_hubAction == "drafts" ? "border-primary shadow-sm" : "")"
+                     style="cursor:pointer;"
+                     @onclick='() => SelectHubActionAsync("drafts")'>
+                    <div class="una-card__body">
+                        <div class="badge text-bg-secondary mb-2">Action 3</div>
+                        <h2 class="h5 fw-bold mb-1" style="color:var(--una-navy);">Resume Draft</h2>
+                        <p class="small text-muted mb-2">
+                            Continue an in-progress intake draft. Document verification remains required before submission.
+                        </p>
+                        <button type="button"
+                                class="btn btn-sm @(_hubAction == "drafts" ? "btn-una-primary" : "btn-outline-primary")"
+                                @onclick='() => SelectHubActionAsync("drafts")'
+                                @onclick:stopPropagation="true">
+                            View Saved Drafts
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        @if (_hubAction == "returning")
+        {
+            <div class="una-card una-card--accent">
+                <div class="una-card__header justify-content-between">
+                    <h2 class="una-card__title">Returning Client Search (Link New Visit)</h2>
+                    @if (_searchResults is not null)
+                    {
+                        <span class="small text-muted">Matching clients: <strong>@_searchResults.Count</strong></span>
+                    }
+                </div>
+                <div class="una-card__body">
+                    <p class="small text-muted">
+                        Search authorized clients by <strong>PCN</strong> (leading zeroes preserved) or <strong>Name and Birthdate</strong>, then start a separate visit preserving earlier records.
+                    </p>
+                    <div class="row g-2 align-items-end mb-3">
+                        <div class="col-md-5">
+                            <label for="ret-search" class="form-label small fw-semibold">PCN or Name</label>
+                            <input id="ret-search"
+                                   class="form-control"
+                                   @bind="_searchTerm"
+                                   @bind:event="oninput"
+                                   @onkeydown="OnSearchKeyDownAsync"
+                                   placeholder="e.g., 0012- or Martinez" />
+                        </div>
+                        <div class="col-md-3">
+                            <label for="ret-dob" class="form-label small fw-semibold">Birthdate (Optional)</label>
+                            <input id="ret-dob" type="date" class="form-control" @bind="_searchDob" />
+                        </div>
+                        <div class="col-md-4 d-flex gap-2">
+                            <button type="button" class="btn btn-una-primary flex-grow-1" disabled="@_hubBusy" @onclick="SearchReturningAsync">
+                                @(_hubBusy ? "Searching…" : "Search Client")
+                            </button>
+                            <button type="button" class="btn btn-outline-secondary" disabled="@_hubBusy" @onclick="ClearReturningSearchAsync">
+                                Clear
+                            </button>
+                        </div>
+                    </div>
+
+                    @if (_searchResults is not null)
+                    {
+                        @if (_searchResults.Count == 0)
+                        {
+                            <div class="una-empty">No matching authorized clients found.</div>
+                        }
+                        else
+                        {
+                            var pagedRet = PagedReturningClients;
+                            <div class="una-table-wrap">
+                                <table class="una-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Client / PCN</th>
+                                            <th>DOB / Sector</th>
+                                            <th>Docs</th>
+                                            <th>Visits</th>
+                                            <th>Action</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var m in pagedRet.Items)
+                                        {
+                                            var match = m;
+                                            <tr>
+                                                <td>
+                                                    <div class="fw-semibold" style="color:var(--una-navy);">@match.DisplayName</div>
+                                                    <div class="small text-muted">PCN: @(string.IsNullOrWhiteSpace(match.Pcn) ? "—" : match.Pcn)</div>
+                                                </td>
+                                                <td class="small">
+                                                    <div>@(match.DateOfBirth?.ToString("MM/dd/yyyy") ?? $"Age {match.Age}")</div>
+                                                    <div class="text-muted">@match.Sector</div>
+                                                </td>
+                                                <td class="small">
+                                                    <span class="badge @(match.EffectiveStatus == CaseStatus.PendingDocuments ? "text-bg-warning" : "text-bg-success")">
+                                                        @match.DocumentsComplete/@match.DocumentsTotal
+                                                    </span>
+                                                </td>
+                                                <td class="small">
+                                                    <div>@match.VisitCount</div>
+                                                    <div class="text-muted">@(match.LastVisitDate?.ToString("MM/dd/yyyy") ?? "—")</div>
+                                                </td>
+                                                <td>
+                                                    @if (match.Status == CaseStatus.Closed)
+                                                    {
+                                                        <a href="/focal/cases/@match.ClientId" class="btn btn-sm btn-outline-secondary" title="Closed cases cannot initiate a new visit without reopening">
+                                                            Closed Case
+                                                        </a>
+                                                    }
+                                                    else if ((match.EffectiveStatus == CaseStatus.PendingDocuments || match.DocumentsTotal == 0 || match.DocumentsComplete < match.DocumentsTotal) && Intakes.Config.RequireDocumentVerification)
+                                                    {
+                                                        <a href="/focal/cases/@match.ClientId/documents" class="btn btn-sm btn-outline-warning">
+                                                            Verify Docs First
+                                                        </a>
+                                                    }
+                                                    else
+                                                    {
+                                                        <button type="button" class="btn btn-sm btn-una-primary" disabled="@_hubBusy" @onclick="() => StartReturningVisitAsync(match.ClientId)">
+                                                            Start New Visit
+                                                        </button>
+                                                    }
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <PaginationBar Info="pagedRet.Info"
+                                           AlwaysVisible="true"
+                                           AriaLabel="Returning clients pagination"
+                                           OnPageChanged="OnReturningPageChanged" />
+                        }
+                    }
+                </div>
+            </div>
+        }
+        else if (_hubAction == "drafts")
+        {
+            var pagedDrafts = PagedDrafts;
+            <div class="una-card una-card--accent">
+                <div class="una-card__header justify-content-between">
+                    <h2 class="una-card__title">Saved Intake Drafts</h2>
+                    <span class="small text-muted">Total drafts: <strong>@_drafts.Count</strong></span>
+                </div>
+                <div class="una-card__body">
+                    @if (_drafts.Count == 0)
+                    {
+                        <div class="una-empty">No saved intake drafts found for your caseload.</div>
+                    }
+                    else
+                    {
+                        <div class="una-table-wrap">
+                            <table class="una-table">
+                                <thead><tr><th>Intake ID</th><th>Client</th><th>Visit Date</th><th>Program</th><th>Last Saved</th><th></th></tr></thead>
+                                <tbody>
+                                    @foreach (var d in pagedDrafts.Items)
+                                    {
+                                        var draft = d;
+                                        <tr>
+                                            <td class="fw-semibold">@draft.IntakeCode</td>
+                                            <td>@draft.ClientDisplayName</td>
+                                            <td>@(draft.VisitDate?.ToString("MM/dd/yyyy") ?? "—")</td>
+                                            <td>@draft.Program</td>
+                                            <td class="small text-muted">@DateDisplay.LocalDateTime(draft.UpdatedAt)</td>
+                                            <td>
+                                                <button type="button" class="btn btn-sm btn-una-primary" @onclick="() => ResumeDraft(draft)">Resume</button>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+                <PaginationBar Info="pagedDrafts.Info"
+                               AlwaysVisible="true"
+                               AriaLabel="Saved intake drafts pagination"
+                               OnPageChanged="OnDraftPageChanged" />
+            </div>
+        }
+    }
+    else
+    {
+        @* Existing Document Verification Pre-Check *@
+        @if ((_client.Status == CaseStatus.PendingDocuments || _client.DocumentsTotal == 0 || _client.DocumentsComplete < _client.DocumentsTotal) && Intakes.Config.RequireDocumentVerification)
+        {
+            <div class="alert alert-warning d-flex justify-content-between align-items-center flex-wrap gap-2" role="alert">
+                <div>
+                    <strong>Document Verification Required:</strong>
+                    @_client.DocumentsComplete of @_client.DocumentsTotal required documents verified under sector <strong>@_client.Sector</strong>.
+                    Save drafts anytime while active; complete all required items in the checklist before submitting.
+                </div>
+                <a href="/focal/cases/@_client.Id/documents" class="btn btn-sm btn-warning fw-semibold">
+                    Open Document Checklist
+                </a>
+            </div>
+        }
+        else
+        {
+            <div class="alert alert-light border d-flex justify-content-between align-items-center flex-wrap gap-2 py-2 small" role="status">
+                <div>
+                    <strong>Auto-Populated from Registration:</strong>
+                    Sector <strong>@_client.Sector</strong> &middot;
+                    Documents Verified (<strong>@_client.DocumentsComplete/@_client.DocumentsTotal</strong>) &middot;
+                    Visit #@Math.Max(1, _visits.Count)
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="OpenResumeModalAsync">
+                    Switch Draft
+                </button>
+            </div>
+        }
+
+        @if (_client.Status == CaseStatus.Closed)
+        {
+            <div class="alert alert-secondary" role="status">
+                This case is <strong>Closed</strong>. Historical intake records and closed client profiles are protected and read-only. Reopening a closed case requires CBSS policy confirmation.
+            </div>
+        }
+        else if (IsReadOnly)
+        {
+            <div class="alert alert-info" role="status">
+                This intake visit (<strong>@_intake.IntakeCode</strong>) has status <strong>@_intake.Status.Label()</strong> and is read-only to preserve historical visit records.
+                @if (_intake.ReviewedByName is not null)
+                {
+                    <span> Reviewed by <strong>@_intake.ReviewedByName</strong> on @DateDisplay.LocalDate(_intake.ReviewedAt).</span>
+                }
+            </div>
+        }
+
+        @* 6-Step Progress Bar *@
+        <div class="una-card una-card--accent">
+            <div class="una-card__header">
+                <div class="w-100">
+                    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                        <div>
+                            <span class="badge bg-primary me-2">Step @(_step + 1) of 6</span>
+                            <strong style="color:var(--una-navy);">@StepMeta[_step].Title</strong>
+                            <span class="small text-muted ms-2">@StepMeta[_step].Sheets</span>
+                        </div>
+                    </div>
+
+                    <div class="progress mb-2" style="height:6px;" aria-hidden="true">
+                        <div class="progress-bar" style="width:@((_step + 1) * 100 / 6)%; background-color:var(--una-crimson);"></div>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-1" role="tablist" aria-label="6-Step Intake Progress">
+                        @for (var i = 0; i < StepMeta.Length; i++)
+                        {
+                            var idx = i;
+                            <button type="button"
+                                    role="tab"
+                                    aria-selected="@(_step == idx)"
+                                    class="btn btn-sm @(_step == idx ? "btn-una-primary" : "btn-outline-secondary")"
+                                    @onclick="() => GoStep(idx)">
+                                @(idx + 1). @StepMeta[idx].ShortTitle
+                            </button>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <div class="una-card__body">
+                <fieldset disabled="@IsReadOnly">
+
+                @* ==================== STEP 1: VISIT DETAILS ==================== *@
+                @if (_step == 0)
+                {
+                    <div class="row g-3">
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold una-required">Office</label>
+                            <div class="d-flex gap-3 pt-1">
+                                @foreach (var o in IntakeLists.Offices)
+                                {
+                                    var opt = o;
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="radio" name="visit-office" id="off-@opt"
+                                               checked="@(_intake.Visit.Office == opt)"
+                                               @onchange="() => _intake.Visit.Office = opt" />
+                                        <label class="form-check-label" for="off-@opt">@opt</label>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+
+                        <div class="col-md-4">
+                            <label for="v-date" class="form-label fw-semibold una-required">Visit Date (MM/DD/YYYY)</label>
+                            <div class="input-group">
+                                <input id="v-date" type="date" class="form-control"
+                                       value="@FormatDateInput(_intake.Visit.VisitDate)"
+                                       @onchange="OnVisitDateChanged" />
+                                <span class="input-group-text small">@(_intake.Visit.VisitDate?.ToString("MM/dd/yyyy") ?? "—")</span>
+                            </div>
+                        </div>
+
+                        <div class="col-md-4">
+                            <label for="v-time" class="form-label fw-semibold">Visit Time</label>
+                            <input id="v-time" type="time" class="form-control" value="@_intake.Visit.VisitTime" @onchange="OnVisitTimeChanged" />
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold una-required">Client Type</label>
+                            <div class="d-flex gap-3 pt-1">
+                                @foreach (var ct in new[] { "New", "Returning" })
+                                {
+                                    var val = ct;
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="radio" name="visit-ctype" id="ct-@val"
+                                               checked="@(_intake.Visit.ClientType == val)"
+                                               @onchange="() => OnClientTypeChanged(val)" />
+                                        <label class="form-check-label" for="ct-@val">@val</label>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+
+                        <div class="col-md-8">
+                            <label for="v-pcn" class="form-label fw-semibold">Program Client Number (PCN) <span class="small text-muted">(auto-generated, leading zeroes preserved)</span></label>
+                            <input id="v-pcn" type="text" class="form-control" value="@(string.IsNullOrWhiteSpace(_intake.Visit.Pcn) ? "(Auto-generated)" : _intake.Visit.Pcn)" readonly disabled />
+                            <div class="form-text">Permanent Program Client Number; cannot be altered.</div>
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold una-required">Program</label>
+                            <div class="d-flex flex-wrap gap-3 pt-1">
+                                @foreach (var pr in IntakeLists.Programs)
+                                {
+                                    var val = pr;
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="radio" name="visit-program" id="pr-@val"
+                                               checked="@(_intake.Visit.Program == val)"
+                                               @onchange="() => OnProgramChanged(val)" />
+                                        <label class="form-check-label" for="pr-@val">@val</label>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+
+                        @if (_intake.Visit.Program == "Others")
+                        {
+                            <div class="col-md-4">
+                                <label for="v-prog-other" class="form-label fw-semibold una-required">Specify Program Name</label>
+                                <input id="v-prog-other" class="form-control" @bind="_intake.Visit.ProgramOtherName" placeholder="Enter program name" />
+                            </div>
+                        }
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold una-required">Service Location</label>
+                            <div class="d-flex flex-wrap gap-3 pt-1">
+                                @foreach (var loc in IntakeLists.ServiceLocations)
+                                {
+                                    var val = loc;
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="radio" name="visit-loc" id="loc-@val"
+                                               checked="@(_intake.Visit.ServiceLocation == val)"
+                                               @onchange="() => { _intake.Visit.ServiceLocation = val; _intake.Purpose.Mode = val; }" />
+                                        <label class="form-check-label" for="loc-@val">@val</label>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold una-required">Mode of Visit (Arrival)</label>
+                            <div class="d-flex gap-3 pt-1">
+                                @foreach (var mv in IntakeLists.VisitModes)
+                                {
+                                    var val = mv;
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="radio" name="visit-mode" id="mv-@val"
+                                               checked="@(_intake.Visit.ModeOfVisit == val)"
+                                               @onchange="() => { _intake.Visit.ModeOfVisit = val; _intake.Purpose.ClientSource = val; }" />
+                                        <label class="form-check-label" for="mv-@val">@val</label>
+                                    </div>
+                                }
+                            </div>
+                            <div class="form-text">Records how the client arrived. Record onward referrals separately in Step 6.</div>
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Unique Visit Intake ID</label>
+                            <input class="form-control" value="@(string.IsNullOrWhiteSpace(_intake.IntakeCode) ? "(Generated on Save)" : _intake.IntakeCode)" readonly />
+                        </div>
+
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Assigned Encoding Staff</label>
+                            <input class="form-control" value="@_intake.EncodedByName" readonly />
+                        </div>
+                    </div>
+                }
+
+                @* ==================== STEP 2: CLIENT VERIFICATION & BENEFICIARY ==================== *@
+                else if (_step == 1)
+                {
+                    <div class="alert alert-light border py-2 mb-3 small">
+                        <strong>Verification Mode:</strong> Registered client and representative information is retrieved automatically and shown read-only below.
+                        Only fill in missing intake details or click <em>Edit Information</em> if a correction is needed.
+                    </div>
+
+                    @* Section A: Client or Authorized Representative Verification *@
+                    <div class="una-card mb-4">
+                        <div class="una-card__header justify-content-between flex-wrap gap-2">
+                            <div>
+                                <h2 class="h6 fw-bold mb-0" style="color:var(--una-navy);">
+                                    @(_intake.Beneficiary.SameAsClient ? "Client Verification (Registered Identity)" : "Authorized Representative Verification")
+                                </h2>
+                            </div>
+                            <div class="d-flex flex-wrap gap-2">
+                                @if (!_intake.Beneficiary.SameAsClient)
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="SwitchToDifferentRepresentative">
+                                        Specify Different Representative
+                                    </button>
+                                }
+                                else
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="SwitchClientToRepresentativeFlow">
+                                        Apply via Representative
+                                    </button>
+                                }
+                                <button type="button"
+                                        class="btn btn-sm @(_editingClientInfo ? "btn-una-primary" : "btn-outline-primary")"
+                                        @onclick="ToggleEditClientInfo">
+                                    @(_editingClientInfo ? "Done Editing" : "Edit Information")
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="una-card__body">
+                            @if (!_editingClientInfo)
+                            {
+                                <dl class="row mb-0 small g-2">
+                                    <dt class="col-md-2 text-muted">Full Name</dt>
+                                    <dd class="col-md-4 fw-semibold">@FormatPersonName(_intake.Information.FirstName, _intake.Information.MiddleName, _intake.Information.LastName, _intake.Information.Extension)</dd>
+
+                                    <dt class="col-md-2 text-muted">Sex / Civil Status</dt>
+                                    <dd class="col-md-4">@DisplayOrDash(_intake.Information.Sex) &middot; @DisplayOrDash(_intake.Information.CivilStatus)</dd>
+
+                                    <dt class="col-md-2 text-muted">Birthdate / Age</dt>
+                                    <dd class="col-md-4">
+                                        @(_intake.Information.BirthdateUnknown
+                                            ? $"Unknown (Reported Age: {_intake.Information.ReportedAge?.ToString() ?? _intake.Information.Age?.ToString() ?? "—"})"
+                                            : $"{_intake.Information.DateOfBirth?.ToString("MM/dd/yyyy") ?? "Not on file"} (Age: {_intake.Information.Age?.ToString() ?? "—"})")
+                                    </dd>
+
+                                    <dt class="col-md-2 text-muted">Mobile Number</dt>
+                                    <dd class="col-md-4">@DisplayOrDash(_intake.Information.MobileNumber)</dd>
+
+                                    <dt class="col-md-2 text-muted">Complete Address</dt>
+                                    <dd class="col-md-10">@DisplayAddress(_intake.Information.CompleteAddress, _intake.Information.HouseNumberStreet, _intake.Information.Barangay, _intake.Information.CityMunicipality, _intake.Information.ProvinceDistrict, _intake.Information.Region)</dd>
+
+                                    <dt class="col-md-2 text-muted">Barangay / City</dt>
+                                    <dd class="col-md-4">@DisplayOrDash(_intake.Information.Barangay) / @DisplayOrDash(_intake.Information.CityMunicipality)</dd>
+
+                                    <dt class="col-md-2 text-muted">Province / Region</dt>
+                                    <dd class="col-md-4">@DisplayOrDash(_intake.Information.ProvinceDistrict) / @DisplayOrDash(_intake.Information.Region)</dd>
+
+                                    <dt class="col-md-2 text-muted">Occupation</dt>
+                                    <dd class="col-md-4">@DisplayOrDash(_intake.Information.Occupation)</dd>
+
+                                    <dt class="col-md-2 text-muted">Monthly Income</dt>
+                                    <dd class="col-md-4">@(_intake.Information.MonthlyIncome is null ? "—" : $"PHP {_intake.Information.MonthlyIncome.Value:N2}")</dd>
+                                </dl>
+
+                                @* Show ONLY missing required fields or blank intake-specific details *@
+                                @if (HasMissingOrBlankIntakeInfo(_intake.Information))
+                                {
+                                    <div class="border-top mt-3 pt-3">
+                                        <div class="small fw-semibold mb-2" style="color:var(--una-navy);">
+                                            Missing or Intake-Specific Fields (No need to re-encode verified fields above)
+                                        </div>
+                                        <div class="row g-2">
+                                            @if (string.IsNullOrWhiteSpace(_intake.Information.FirstName))
+                                            {
+                                                <div class="col-md-3">
+                                                    <label class="form-label small fw-semibold una-required">First Name</label>
+                                                    <input class="form-control form-control-sm" value="@_intake.Information.FirstName" @onchange="e => OnInfoNameEdited(() => _intake.Information.FirstName = e.Value?.ToString() ?? string.Empty)" />
+                                                </div>
+                                            }
+                                            @if (string.IsNullOrWhiteSpace(_intake.Information.LastName))
+                                            {
+                                                <div class="col-md-3">
+                                                    <label class="form-label small fw-semibold una-required">Last Name</label>
+                                                    <input class="form-control form-control-sm" value="@_intake.Information.LastName" @onchange="e => OnInfoNameEdited(() => _intake.Information.LastName = e.Value?.ToString() ?? string.Empty)" />
+                                                </div>
+                                            }
+                                            @if (string.IsNullOrWhiteSpace(_intake.Information.MobileNumber))
+                                            {
+                                                <div class="col-md-3">
+                                                    <label class="form-label small fw-semibold una-required">Mobile Number</label>
+                                                    <input class="form-control form-control-sm" @bind="_intake.Information.MobileNumber" placeholder="09171234567" />
+                                                </div>
+                                            }
+                                            @if (string.IsNullOrWhiteSpace(_intake.Information.Sex))
+                                            {
+                                                <div class="col-md-3">
+                                                    <label class="form-label small fw-semibold una-required">Sex</label>
+                                                    <select class="form-select form-select-sm" @bind="_intake.Information.Sex">
+                                                        <option value="">Select…</option>
+                                                        @foreach (var s in Lists.SexOptions) { <option value="@s">@s</option> }
+                                                    </select>
+                                                </div>
+                                            }
+                                            @if (string.IsNullOrWhiteSpace(_intake.Information.CivilStatus))
+                                            {
+                                                <div class="col-md-3">
+                                                    <label class="form-label small fw-semibold una-required">Civil Status</label>
+                                                    <select class="form-select form-select-sm" @bind="_intake.Information.CivilStatus">
+                                                        <option value="">Select…</option>
+                                                        @foreach (var cs in Lists.CivilStatuses) { <option value="@cs">@cs</option> }
+                                                    </select>
+                                                </div>
+                                            }
+                                            @if (!_intake.Information.BirthdateUnknown && _intake.Information.DateOfBirth is null)
+                                            {
+                                                <div class="col-md-3">
+                                                    <label class="form-label small fw-semibold">Birthdate (MM/DD/YYYY)</label>
+                                                    <input type="date" class="form-control form-control-sm"
+                                                           disabled="@_intake.Information.BirthdateUnknown"
+                                                           value="@FormatDateInput(_intake.Information.DateOfBirth)"
+                                                           @onchange="OnInfoDobChanged" />
+                                                    <div class="form-check mt-1">
+                                                        <input id="info-dob-unk-miss" type="checkbox" class="form-check-input"
+                                                               checked="@_intake.Information.BirthdateUnknown"
+                                                               @onchange="OnInfoBirthdateUnknownChanged" />
+                                                        <label for="info-dob-unk-miss" class="form-check-label small">Birthdate unknown</label>
+                                                    </div>
+                                                </div>
+                                            }
+                                            @if (_intake.Information.BirthdateUnknown || _intake.Information.Age is null)
+                                            {
+                                                <div class="col-md-2">
+                                                    <label class="form-label small fw-semibold una-required">@(_intake.Information.BirthdateUnknown ? "Reported Age" : "Age")</label>
+                                                    <input type="number" min="0" max="120" class="form-control form-control-sm"
+                                                           value="@(_intake.Information.BirthdateUnknown ? (_intake.Information.ReportedAge ?? _intake.Information.Age) : _intake.Information.Age)"
+                                                           @onchange="(e) => { var v = ParseInt(e); _intake.Information.Age = v; if (_intake.Information.BirthdateUnknown) _intake.Information.ReportedAge = v; }" />
+                                                </div>
+                                            }
+                                            @if (string.IsNullOrWhiteSpace(_intake.Information.CompleteAddress) && (string.IsNullOrWhiteSpace(_intake.Information.Barangay) || string.IsNullOrWhiteSpace(_intake.Information.CityMunicipality)))
+                                            {
+                                                <div class="col-md-6">
+                                                    <label class="form-label small fw-semibold una-required">Complete Address</label>
+                                                    <input class="form-control form-control-sm" value="@_intake.Information.CompleteAddress" @onchange="OnInfoCompleteAddressChanged" placeholder="House No., Street, Barangay, City/Municipality" />
+                                                </div>
+                                            }
+                                            @if (string.IsNullOrWhiteSpace(_intake.Information.Occupation))
+                                            {
+                                                <div class="col-md-3">
+                                                    <label class="form-label small fw-semibold">Occupation</label>
+                                                    <input class="form-control form-control-sm" @bind="_intake.Information.Occupation" />
+                                                </div>
+                                            }
+                                            @if (_intake.Information.MonthlyIncome is null)
+                                            {
+                                                <div class="col-md-3">
+                                                    <label class="form-label small fw-semibold">Monthly Income (PHP)</label>
+                                                    <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_intake.Information.MonthlyIncome" />
+                                                </div>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                            }
+                            else
+                            {
+                                <div class="row g-3">
+                                    <div class="col-md-3">
+                                        <label class="form-label fw-semibold una-required">Last Name</label>
+                                        <input class="form-control" value="@_intake.Information.LastName" @onchange="e => OnInfoNameEdited(() => _intake.Information.LastName = e.Value?.ToString() ?? string.Empty)" />
+                                    </div>
+                                    <div class="col-md-3">
+                                        <label class="form-label fw-semibold una-required">First Name</label>
+                                        <input class="form-control" value="@_intake.Information.FirstName" @onchange="e => OnInfoNameEdited(() => _intake.Information.FirstName = e.Value?.ToString() ?? string.Empty)" />
+                                    </div>
+                                    <div class="col-md-3">
+                                        <label class="form-label fw-semibold">Middle Name</label>
+                                        <input class="form-control" value="@_intake.Information.MiddleName" @onchange="e => OnInfoNameEdited(() => _intake.Information.MiddleName = e.Value?.ToString() ?? string.Empty)" />
+                                    </div>
+                                    <div class="col-md-3">
+                                        <label class="form-label fw-semibold">Extension / Suffix</label>
+                                        <input class="form-control" value="@_intake.Information.Extension" placeholder="Jr., Sr., III" @onchange="e => OnInfoNameEdited(() => _intake.Information.Extension = e.Value?.ToString() ?? string.Empty)" />
+                                    </div>
+
+                                    <div class="col-12">
+                                        <label class="form-label fw-semibold una-required">Complete Address</label>
+                                        <input class="form-control" value="@_intake.Information.CompleteAddress" @onchange="OnInfoCompleteAddressChanged" placeholder="House No., Street, Barangay, City/Municipality, Province, Region" />
+                                    </div>
+
+                                    <div class="col-md-4">
+                                        <label class="form-label fw-semibold">House No. &amp; Street</label>
+                                        <input class="form-control" value="@_intake.Information.HouseNumberStreet" @onchange="e => OnInfoAddressPartChanged(() => _intake.Information.HouseNumberStreet = e.Value?.ToString() ?? string.Empty)" />
+                                    </div>
+                                    <div class="col-md-2">
+                                        <label class="form-label fw-semibold">Barangay</label>
+                                        <input class="form-control" value="@_intake.Information.Barangay" @onchange="e => OnInfoAddressPartChanged(() => _intake.Information.Barangay = e.Value?.ToString() ?? string.Empty)" />
+                                    </div>
+                                    <div class="col-md-2">
+                                        <label class="form-label fw-semibold">City / Municipality</label>
+                                        <input class="form-control" value="@_intake.Information.CityMunicipality" @onchange="e => OnInfoAddressPartChanged(() => _intake.Information.CityMunicipality = e.Value?.ToString() ?? string.Empty)" />
+                                    </div>
+                                    <div class="col-md-2">
+                                        <label class="form-label fw-semibold">Province / District</label>
+                                        <input class="form-control" value="@_intake.Information.ProvinceDistrict" @onchange="e => OnInfoAddressPartChanged(() => _intake.Information.ProvinceDistrict = e.Value?.ToString() ?? string.Empty)" />
+                                    </div>
+                                    <div class="col-md-2">
+                                        <label class="form-label fw-semibold">Region</label>
+                                        <input class="form-control" value="@_intake.Information.Region" @onchange="e => OnInfoAddressPartChanged(() => _intake.Information.Region = e.Value?.ToString() ?? string.Empty)" />
+                                    </div>
+
+                                    <div class="col-md-3">
+                                        <label class="form-label fw-semibold una-required">Mobile Number (text)</label>
+                                        <input type="text" class="form-control" @bind="_intake.Information.MobileNumber" placeholder="09171234567 or +639171234567" />
+                                    </div>
+
+                                    <div class="col-md-3">
+                                        <label class="form-label fw-semibold">Birthdate (MM/DD/YYYY)</label>
+                                        <input type="date" class="form-control"
+                                               disabled="@_intake.Information.BirthdateUnknown"
+                                               value="@FormatDateInput(_intake.Information.DateOfBirth)"
+                                               @onchange="OnInfoDobChanged" />
+                                        <div class="form-check mt-1">
+                                            <input id="info-dob-unk" type="checkbox" class="form-check-input"
+                                                   checked="@_intake.Information.BirthdateUnknown"
+                                                   @onchange="OnInfoBirthdateUnknownChanged" />
+                                            <label for="info-dob-unk" class="form-check-label small">Birthdate unknown</label>
+                                        </div>
+                                    </div>
+
+                                    <div class="col-md-2">
+                                        @if (_intake.Information.BirthdateUnknown)
+                                        {
+                                            <label class="form-label fw-semibold una-required">Reported Age</label>
+                                            <input type="number" min="0" max="120" class="form-control"
+                                                   value="@_intake.Information.ReportedAge"
+                                                   @onchange="(e) => { _intake.Information.ReportedAge = ParseInt(e); _intake.Information.Age = _intake.Information.ReportedAge; }" />
+                                        }
+                                        else
+                                        {
+                                            <label class="form-label fw-semibold una-required">Age</label>
+                                            <input type="number" min="0" max="120" class="form-control"
+                                                   readonly="@(_intake.Information.DateOfBirth is not null)"
+                                                   value="@_intake.Information.Age"
+                                                   @onchange="(e) => _intake.Information.Age = ParseInt(e)" />
+                                        }
+                                    </div>
+
+                                    <div class="col-md-2">
+                                        <label class="form-label fw-semibold una-required">Sex</label>
+                                        <select class="form-select" @bind="_intake.Information.Sex">
+                                            <option value="">Select…</option>
+                                            @foreach (var s in Lists.SexOptions) { <option value="@s">@s</option> }
+                                        </select>
+                                    </div>
+
+                                    <div class="col-md-2">
+                                        <label class="form-label fw-semibold una-required">Civil Status</label>
+                                        <select class="form-select" @bind="_intake.Information.CivilStatus">
+                                            <option value="">Select…</option>
+                                            @foreach (var cs in Lists.CivilStatuses) { <option value="@cs">@cs</option> }
+                                        </select>
+                                    </div>
+
+                                    <div class="col-md-4">
+                                        <label class="form-label fw-semibold">Occupation</label>
+                                        <input class="form-control" @bind="_intake.Information.Occupation" />
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label class="form-label fw-semibold">Monthly Income (PHP)</label>
+                                        <input type="number" step="0.01" min="0" class="form-control" @bind="_intake.Information.MonthlyIncome" />
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    @* Section B: Optional Separate Beneficiary Setup *@
+                    <div class="p-3 rounded border bg-light mb-3">
+                        <div class="form-check mb-0">
+                            <input id="has-separate-ben"
+                                   @key="_intake.Beneficiary.SameAsClient"
+                                   type="checkbox"
+                                   class="form-check-input"
+                                   checked="@(!_intake.Beneficiary.SameAsClient)"
+                                   @onchange="OnHasSeparateBeneficiaryChanged" />
+                            <label for="has-separate-ben" class="form-check-label fw-semibold" style="color:var(--una-navy);">
+                                Has a separate beneficiary
+                            </label>
+                        </div>
+                        <div class="form-text mt-1">
+                            @(_intake.Beneficiary.SameAsClient
+                                ? "Unchecked by default: the registered client's information above is reused as the beneficiary and counted once in household monthly income."
+                                : "Checked: enter or verify the separate beneficiary and representative relationship below.")
+                        </div>
+                    </div>
+
+                    @if (!_intake.Beneficiary.SameAsClient)
+                    {
+                        <div class="una-card">
+                            <div class="una-card__header justify-content-between flex-wrap gap-2">
+                                <h2 class="h6 fw-bold mb-0" style="color:var(--una-navy);">Beneficiary Verification</h2>
+                                <div class="d-flex gap-2">
+                                    @if (_editingBeneficiaryInfo)
+                                    {
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="CopyRepAddressToBeneficiary">
+                                            Copy Representative Address
+                                        </button>
+                                    }
+                                    <button type="button"
+                                            class="btn btn-sm @(_editingBeneficiaryInfo ? "btn-una-primary" : "btn-outline-primary")"
+                                            @onclick="() => _editingBeneficiaryInfo = !_editingBeneficiaryInfo">
+                                        @(_editingBeneficiaryInfo ? "Done Editing" : "Edit Information")
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="una-card__body">
+                                @if (!_editingBeneficiaryInfo)
+                                {
+                                    <dl class="row mb-0 small g-2">
+                                        <dt class="col-md-2 text-muted">Beneficiary Name</dt>
+                                        <dd class="col-md-4 fw-semibold">@FormatPersonName(_intake.Beneficiary.FirstName, _intake.Beneficiary.MiddleName, _intake.Beneficiary.LastName, _intake.Beneficiary.Extension)</dd>
+
+                                        <dt class="col-md-2 text-muted">Relationship to Beneficiary</dt>
+                                        <dd class="col-md-4 fw-semibold">@DisplayOrDash(_intake.Beneficiary.RelationshipToRepresentative)</dd>
+
+                                        <dt class="col-md-2 text-muted">Sex / Civil Status</dt>
+                                        <dd class="col-md-4">@DisplayOrDash(_intake.Beneficiary.Sex) &middot; @DisplayOrDash(_intake.Beneficiary.CivilStatus)</dd>
+
+                                        <dt class="col-md-2 text-muted">Birthdate / Age</dt>
+                                        <dd class="col-md-4">
+                                            @(_intake.Beneficiary.BirthdateUnknown
+                                                ? $"Unknown (Reported Age: {_intake.Beneficiary.ReportedAge?.ToString() ?? _intake.Beneficiary.Age?.ToString() ?? "—"})"
+                                                : $"{_intake.Beneficiary.DateOfBirth?.ToString("MM/dd/yyyy") ?? "Not on file"} (Age: {_intake.Beneficiary.Age?.ToString() ?? "—"})")
+                                        </dd>
+
+                                        <dt class="col-md-2 text-muted">Mobile Number</dt>
+                                        <dd class="col-md-4">@DisplayOrDash(_intake.Beneficiary.MobileNumber)</dd>
+
+                                        <dt class="col-md-2 text-muted">Complete Address</dt>
+                                        <dd class="col-md-10">@DisplayAddress(_intake.Beneficiary.CompleteAddress, _intake.Beneficiary.HouseNumberStreet, _intake.Beneficiary.Barangay, _intake.Beneficiary.CityMunicipality, _intake.Beneficiary.ProvinceDistrict, _intake.Beneficiary.Region)</dd>
+
+                                        <dt class="col-md-2 text-muted">Occupation</dt>
+                                        <dd class="col-md-4">@DisplayOrDash(_intake.Beneficiary.Occupation)</dd>
+
+                                        <dt class="col-md-2 text-muted">Monthly Income</dt>
+                                        <dd class="col-md-4">@(_intake.Beneficiary.MonthlyIncome is null ? "—" : $"PHP {_intake.Beneficiary.MonthlyIncome.Value:N2}")</dd>
+                                    </dl>
+
+                                    @if (HasMissingBeneficiaryFields(_intake.Beneficiary))
+                                    {
+                                        <div class="border-top mt-3 pt-3">
+                                            <div class="small fw-semibold mb-2" style="color:var(--una-navy);">Complete Missing Beneficiary Fields</div>
+                                            <div class="row g-2">
+                                                @if (string.IsNullOrWhiteSpace(_intake.Beneficiary.RelationshipToRepresentative))
+                                                {
+                                                    <div class="col-md-4">
+                                                        <label class="form-label small fw-semibold una-required">Relationship to Beneficiary</label>
+                                                        <input class="form-control form-control-sm" @bind="_intake.Beneficiary.RelationshipToRepresentative" placeholder="e.g., Mother, Parent, Spouse" />
+                                                    </div>
+                                                }
+                                                @if (string.IsNullOrWhiteSpace(_intake.Beneficiary.FirstName))
+                                                {
+                                                    <div class="col-md-3">
+                                                        <label class="form-label small fw-semibold una-required">Beneficiary First Name</label>
+                                                        <input class="form-control form-control-sm" @bind="_intake.Beneficiary.FirstName" />
+                                                    </div>
+                                                }
+                                                @if (string.IsNullOrWhiteSpace(_intake.Beneficiary.LastName))
+                                                {
+                                                    <div class="col-md-3">
+                                                        <label class="form-label small fw-semibold una-required">Beneficiary Last Name</label>
+                                                        <input class="form-control form-control-sm" @bind="_intake.Beneficiary.LastName" />
+                                                    </div>
+                                                }
+                                                @if (string.IsNullOrWhiteSpace(_intake.Beneficiary.Sex))
+                                                {
+                                                    <div class="col-md-2">
+                                                        <label class="form-label small fw-semibold una-required">Sex</label>
+                                                        <select class="form-select form-select-sm" @bind="_intake.Beneficiary.Sex">
+                                                            <option value="">Select…</option>
+                                                            @foreach (var s in Lists.SexOptions) { <option value="@s">@s</option> }
+                                                        </select>
+                                                    </div>
+                                                }
+                                                @if (string.IsNullOrWhiteSpace(_intake.Beneficiary.CivilStatus))
+                                                {
+                                                    <div class="col-md-2">
+                                                        <label class="form-label small fw-semibold una-required">Civil Status</label>
+                                                        <select class="form-select form-select-sm" @bind="_intake.Beneficiary.CivilStatus">
+                                                            <option value="">Select…</option>
+                                                            @foreach (var cs in Lists.CivilStatuses) { <option value="@cs">@cs</option> }
+                                                        </select>
+                                                    </div>
+                                                }
+                                                @if (!_intake.Beneficiary.BirthdateUnknown && _intake.Beneficiary.DateOfBirth is null)
+                                                {
+                                                    <div class="col-md-3">
+                                                        <label class="form-label small fw-semibold">Birthdate (MM/DD/YYYY)</label>
+                                                        <input type="date" class="form-control form-control-sm"
+                                                               disabled="@_intake.Beneficiary.BirthdateUnknown"
+                                                               value="@FormatDateInput(_intake.Beneficiary.DateOfBirth)"
+                                                               @onchange="OnBenDobChanged" />
+                                                        <div class="form-check mt-1">
+                                                            <input id="ben-dob-unk-miss" type="checkbox" class="form-check-input"
+                                                                   checked="@_intake.Beneficiary.BirthdateUnknown"
+                                                                   @onchange="OnBenBirthdateUnknownChanged" />
+                                                            <label for="ben-dob-unk-miss" class="form-check-label small">Birthdate unknown</label>
+                                                        </div>
+                                                    </div>
+                                                }
+                                                @if (_intake.Beneficiary.BirthdateUnknown || _intake.Beneficiary.Age is null)
+                                                {
+                                                    <div class="col-md-2">
+                                                        <label class="form-label small fw-semibold una-required">@(_intake.Beneficiary.BirthdateUnknown ? "Reported Age" : "Age")</label>
+                                                        <input type="number" min="0" max="120" class="form-control form-control-sm"
+                                                               value="@(_intake.Beneficiary.BirthdateUnknown ? (_intake.Beneficiary.ReportedAge ?? _intake.Beneficiary.Age) : _intake.Beneficiary.Age)"
+                                                               @onchange="(e) => { var v = ParseInt(e); _intake.Beneficiary.Age = v; if (_intake.Beneficiary.BirthdateUnknown) _intake.Beneficiary.ReportedAge = v; }" />
+                                                    </div>
+                                                }
+                                                @if (string.IsNullOrWhiteSpace(_intake.Beneficiary.CompleteAddress) && (string.IsNullOrWhiteSpace(_intake.Beneficiary.Barangay) || string.IsNullOrWhiteSpace(_intake.Beneficiary.CityMunicipality)))
+                                                {
+                                                    <div class="col-md-6">
+                                                        <label class="form-label small fw-semibold una-required">Beneficiary Complete Address</label>
+                                                        <input class="form-control form-control-sm" value="@_intake.Beneficiary.CompleteAddress" @onchange="OnBenCompleteAddressChanged" />
+                                                    </div>
+                                                }
+                                            </div>
+                                        </div>
+                                    }
+                                }
+                                else
+                                {
+                                    <div class="row g-3">
+                                        <div class="col-md-3">
+                                            <label class="form-label fw-semibold una-required">Beneficiary Last Name</label>
+                                            <input class="form-control" @bind="_intake.Beneficiary.LastName" />
+                                        </div>
+                                        <div class="col-md-3">
+                                            <label class="form-label fw-semibold una-required">Beneficiary First Name</label>
+                                            <input class="form-control" @bind="_intake.Beneficiary.FirstName" />
+                                        </div>
+                                        <div class="col-md-3">
+                                            <label class="form-label fw-semibold">Middle Name</label>
+                                            <input class="form-control" @bind="_intake.Beneficiary.MiddleName" />
+                                        </div>
+                                        <div class="col-md-3">
+                                            <label class="form-label fw-semibold">Extension / Suffix</label>
+                                            <input class="form-control" @bind="_intake.Beneficiary.Extension" />
+                                        </div>
+
+                                        <div class="col-md-4">
+                                            <label class="form-label fw-semibold una-required">Representative's Relationship to Beneficiary</label>
+                                            <input class="form-control" @bind="_intake.Beneficiary.RelationshipToRepresentative" placeholder="e.g., Parent, Spouse, Child" />
+                                        </div>
+                                        <div class="col-md-8">
+                                            <label class="form-label fw-semibold una-required">Complete Address</label>
+                                            <input class="form-control" value="@_intake.Beneficiary.CompleteAddress" @onchange="OnBenCompleteAddressChanged" placeholder="House No., Street, Barangay, City/Municipality, Province, Region" />
+                                        </div>
+
+                                        <div class="col-md-4">
+                                            <label class="form-label fw-semibold">House No. &amp; Street</label>
+                                            <input class="form-control" value="@_intake.Beneficiary.HouseNumberStreet" @onchange="e => OnBenAddressPartChanged(() => _intake.Beneficiary.HouseNumberStreet = e.Value?.ToString() ?? string.Empty)" />
+                                        </div>
+                                        <div class="col-md-2">
+                                            <label class="form-label fw-semibold">Barangay</label>
+                                            <input class="form-control" value="@_intake.Beneficiary.Barangay" @onchange="e => OnBenAddressPartChanged(() => _intake.Beneficiary.Barangay = e.Value?.ToString() ?? string.Empty)" />
+                                        </div>
+                                        <div class="col-md-2">
+                                            <label class="form-label fw-semibold">City / Municipality</label>
+                                            <input class="form-control" value="@_intake.Beneficiary.CityMunicipality" @onchange="e => OnBenAddressPartChanged(() => _intake.Beneficiary.CityMunicipality = e.Value?.ToString() ?? string.Empty)" />
+                                        </div>
+                                        <div class="col-md-2">
+                                            <label class="form-label fw-semibold">Province / District</label>
+                                            <input class="form-control" value="@_intake.Beneficiary.ProvinceDistrict" @onchange="e => OnBenAddressPartChanged(() => _intake.Beneficiary.ProvinceDistrict = e.Value?.ToString() ?? string.Empty)" />
+                                        </div>
+                                        <div class="col-md-2">
+                                            <label class="form-label fw-semibold">Region</label>
+                                            <input class="form-control" value="@_intake.Beneficiary.Region" @onchange="e => OnBenAddressPartChanged(() => _intake.Beneficiary.Region = e.Value?.ToString() ?? string.Empty)" />
+                                        </div>
+
+                                        <div class="col-md-3">
+                                            <label class="form-label fw-semibold">Mobile Number (text)</label>
+                                            <input type="text" class="form-control" @bind="_intake.Beneficiary.MobileNumber" />
+                                        </div>
+                                        <div class="col-md-3">
+                                            <label class="form-label fw-semibold">Birthdate (MM/DD/YYYY)</label>
+                                            <input type="date" class="form-control"
+                                                   disabled="@_intake.Beneficiary.BirthdateUnknown"
+                                                   value="@FormatDateInput(_intake.Beneficiary.DateOfBirth)"
+                                                   @onchange="OnBenDobChanged" />
+                                            <div class="form-check mt-1">
+                                                <input id="ben-dob-unk" type="checkbox" class="form-check-input"
+                                                       checked="@_intake.Beneficiary.BirthdateUnknown"
+                                                       @onchange="OnBenBirthdateUnknownChanged" />
+                                                <label for="ben-dob-unk" class="form-check-label small">Birthdate unknown</label>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-2">
+                                            @if (_intake.Beneficiary.BirthdateUnknown)
+                                            {
+                                                <label class="form-label fw-semibold una-required">Reported Age</label>
+                                                <input type="number" min="0" max="120" class="form-control"
+                                                       value="@_intake.Beneficiary.ReportedAge"
+                                                       @onchange="(e) => { _intake.Beneficiary.ReportedAge = ParseInt(e); _intake.Beneficiary.Age = _intake.Beneficiary.ReportedAge; }" />
+                                            }
+                                            else
+                                            {
+                                                <label class="form-label fw-semibold una-required">Age</label>
+                                                <input type="number" min="0" max="120" class="form-control"
+                                                       readonly="@(_intake.Beneficiary.DateOfBirth is not null)"
+                                                       value="@_intake.Beneficiary.Age"
+                                                       @onchange="(e) => _intake.Beneficiary.Age = ParseInt(e)" />
+                                            }
+                                        </div>
+                                        <div class="col-md-2">
+                                            <label class="form-label fw-semibold una-required">Sex</label>
+                                            <select class="form-select" @bind="_intake.Beneficiary.Sex">
+                                                <option value="">Select…</option>
+                                                @foreach (var s in Lists.SexOptions) { <option value="@s">@s</option> }
+                                            </select>
+                                        </div>
+                                        <div class="col-md-2">
+                                            <label class="form-label fw-semibold una-required">Civil Status</label>
+                                            <select class="form-select" @bind="_intake.Beneficiary.CivilStatus">
+                                                <option value="">Select…</option>
+                                                @foreach (var cs in Lists.CivilStatuses) { <option value="@cs">@cs</option> }
+                                            </select>
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label fw-semibold">Occupation</label>
+                                            <input class="form-control" @bind="_intake.Beneficiary.Occupation" />
+                                        </div>
+                                        <div class="col-md-4">
+                                            <label class="form-label fw-semibold">Monthly Income (PHP)</label>
+                                            <input type="number" step="0.01" min="0" class="form-control" @bind="_intake.Beneficiary.MonthlyIncome" />
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                }
+
+                @* ==================== STEP 3: ASSISTANCE HISTORY, FAMILY & REQUEST ==================== *@
+                else if (_step == 2)
+                {
+                    <!-- Previous DSWD Aid -->
+                    <div class="mb-4">
+                        <h2 class="h5 fw-bold mb-2" style="color:var(--una-navy);">Previous DSWD Assistance</h2>
+                        <div class="d-flex flex-wrap gap-3 align-items-center mb-2">
+                            <span class="fw-semibold una-required">Has the beneficiary received DSWD assistance before?</span>
+                            <div class="form-check">
+                                <input id="prev-yes" type="radio" name="prev-aid" class="form-check-input"
+                                       checked="@(_intake.Information.HasPreviousDswdAssistance == true)"
+                                       @onchange="() => OnPreviousAidToggle(true)" />
+                                <label for="prev-yes" class="form-check-label">Yes (Oo)</label>
+                            </div>
+                            <div class="form-check">
+                                <input id="prev-no" type="radio" name="prev-aid" class="form-check-input"
+                                       checked="@(_intake.Information.HasPreviousDswdAssistance == false)"
+                                       @onchange="() => OnPreviousAidToggle(false)" />
+                                <label for="prev-no" class="form-check-label">No (Hindi)</label>
+                            </div>
+                        </div>
+
+                        @if (_intake.Information.HasPreviousDswdAssistance == true)
+                        {
+                            <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                                <span class="small text-muted">
+                                    Prior UNA assistance records are auto-retrieved when available (rows 1–5 on p. 1, 6–20+ on p. 2). Add any unrecorded assistance below.
+                                </span>
+                                <button type="button" class="btn btn-sm btn-una-primary" @onclick="AddPreviousAidRow">+ Add Unrecorded Assistance (@_intake.PreviousAidEntries.Count)</button>
+                            </div>
+                            <div class="una-table-wrap border rounded">
+                                <table class="una-table">
+                                    <thead>
+                                        <tr><th style="width:95px;">Row / Sheet</th><th>Assistance Received (Description)</th><th style="width:180px;">Date Received</th><th style="width:80px;"></th></tr>
+                                    </thead>
+                                    <tbody>
+                                        @for (var i = 0; i < _intake.PreviousAidEntries.Count; i++)
+                                        {
+                                            var idx = i;
+                                            var row = _intake.PreviousAidEntries[idx];
+                                            <tr>
+                                                <td class="small text-nowrap"><strong>#@(idx + 1)</strong> <span class="badge text-bg-light border">@(idx < 5 ? "p. 1" : "p. 2")</span></td>
+                                                <td><input class="form-control form-control-sm" @bind="row.Description" placeholder="Program / type of assistance" /></td>
+                                                <td><input type="date" class="form-control form-control-sm" @bind="row.DateReceived" /></td>
+                                                <td><button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => _intake.PreviousAidEntries.RemoveAt(idx)">Remove</button></td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </div>
+
+                    @if (_intake.HistoricalReferrals.Count > 0)
+                    {
+                        <div class="mb-4">
+                            <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                                <div>
+                                    <h2 class="h5 fw-bold mb-0" style="color:var(--una-navy);">Prior Formal Referrals on Record</h2>
+                                    <div class="small text-muted">
+                                        Read-only referral log from earlier visits. A recorded referral does not confirm that assistance was actually released; record verified previous assistance separately above.
+                                    </div>
+                                </div>
+                                <span class="badge text-bg-light border">@_intake.HistoricalReferrals.Count referral(s)</span>
+                            </div>
+                            <div class="una-table-wrap border rounded">
+                                <table class="una-table">
+                                    <thead>
+                                        <tr><th style="width:120px;">Referral Date</th><th style="width:130px;">Visit</th><th>Receiving Office / Agency</th><th>Notes</th><th style="width:220px;">Status</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var hr in _intake.HistoricalReferrals)
+                                        {
+                                            <tr>
+                                                <td class="text-nowrap">@DateDisplay.Date(hr.ReferralDate)</td>
+                                                <td class="small fw-semibold">@(string.IsNullOrWhiteSpace(hr.IntakeCode) ? "Legacy" : hr.IntakeCode)</td>
+                                                <td class="fw-semibold">@hr.ReceivingOffice</td>
+                                                <td class="small">@(string.IsNullOrWhiteSpace(hr.Notes) ? "—" : hr.Notes)</td>
+                                                <td class="small text-muted">@hr.StatusLabel</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    }
+
+                    <!-- Family Composition -->
+                    <div class="mb-4">
+                        <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                            <div>
+                                <h2 class="h5 fw-bold mb-0" style="color:var(--una-navy);">Family Composition</h2>
+                                <div class="small text-muted">
+                                    Rows 1–5 on p. 1, rows 6–20+ on continuation p. 2 &middot;
+                                    Household monthly income (deduplicated): <strong>PHP @IntakeCalculations.HouseholdMonthlyIncome(_intake.Information, _intake.Beneficiary, _intake.FamilyMembers).ToString("N2")</strong>
+                                </div>
+                            </div>
+                            <button type="button" class="btn btn-sm btn-una-primary" @onclick="AddFamilyRow">+ Add Family Member (@_intake.FamilyMembers.Count)</button>
+                        </div>
+
+                        @if (_intake.FamilyMembers.Count == 0)
+                        {
+                            <div class="una-empty py-3">No family members added yet. Click "+ Add Family Member" to add rows (20+ supported).</div>
+                        }
+                        else
+                        {
+                            <div class="una-table-wrap border rounded">
+                                <table class="una-table">
+                                    <thead>
+                                        <tr><th style="width:95px;">Row / Sheet</th><th>Full Name</th><th>Relationship to Beneficiary</th><th style="width:85px;">Age</th><th>Occupation</th><th style="width:140px;">Monthly Income (PHP)</th><th style="width:80px;"></th></tr>
+                                    </thead>
+                                    <tbody>
+                                        @for (var i = 0; i < _intake.FamilyMembers.Count; i++)
+                                        {
+                                            var idx = i;
+                                            var fm = _intake.FamilyMembers[idx];
+                                            <tr>
+                                                <td class="small text-nowrap"><strong>#@(idx + 1)</strong> <span class="badge text-bg-light border">@(idx < 5 ? "p. 1" : "p. 2")</span></td>
+                                                <td><input class="form-control form-control-sm" @bind="fm.Name" /></td>
+                                                <td><input class="form-control form-control-sm" @bind="fm.Relationship" /></td>
+                                                <td><input type="number" min="0" max="120" class="form-control form-control-sm" @bind="fm.Age" /></td>
+                                                <td><input class="form-control form-control-sm" @bind="fm.Occupation" /></td>
+                                                <td><input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="fm.Income" /></td>
+                                                <td><button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => _intake.FamilyMembers.RemoveAt(idx)">Remove</button></td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Current Need & Mode of Assistance -->
+                    <div>
+                        <h2 class="h5 fw-bold mb-3" style="color:var(--una-navy);">Current Need &amp; Requested Mode of Assistance</h2>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-8">
+                                <label class="form-label fw-semibold una-required">Purpose of Assistance</label>
+                                <input class="form-control" @bind="_intake.Purpose.PurposeOfAssistance" placeholder="e.g., Hospital billing, maintenance medicines, burial support" />
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold">Amount Needed (PHP) <span class="small text-muted">(Requested)</span></label>
+                                <input type="number" step="0.01" min="0" class="form-control" @bind="_intake.Purpose.AmountNeeded" />
+                                <div class="form-text">Kept separate from Step 6 recorded assistance amounts.</div>
+                            </div>
+
+                            <div class="col-12 d-flex flex-wrap gap-4">
+                                <div class="form-check">
+                                    <input id="case-med" type="checkbox" class="form-check-input"
+                                           checked="@_intake.Purpose.IsMedicalCase"
+                                           @onchange="OnMedicalCaseChanged" />
+                                    <label for="case-med" class="form-check-label fw-semibold">Medical case (ask diagnosis)</label>
+                                </div>
+                                <div class="form-check">
+                                    <input id="case-fun" type="checkbox" class="form-check-input"
+                                           checked="@_intake.Purpose.IsFuneralCase"
+                                           @onchange="OnFuneralCaseChanged" />
+                                    <label for="case-fun" class="form-check-label fw-semibold">Funeral / Burial case (ask cause of death)</label>
+                                </div>
+                            </div>
+
+                            @if (_intake.Purpose.IsMedicalCase)
+                            {
+                                <div class="col-md-6">
+                                    <label class="form-label fw-semibold una-required">Diagnosis</label>
+                                    <input class="form-control" @bind="_intake.Purpose.Diagnosis" />
+                                </div>
+                            }
+                            @if (_intake.Purpose.IsFuneralCase)
+                            {
+                                <div class="col-md-6">
+                                    <label class="form-label fw-semibold una-required">Cause of Death</label>
+                                    <input class="form-control" @bind="_intake.Purpose.CauseOfDeath" />
+                                </div>
+                            }
+                        </div>
+
+                        <label class="form-label fw-semibold">Requested Mode of Assistance (independent selections)</label>
+                        <div class="d-flex flex-wrap gap-3">
+                            <div class="form-check"><input id="req-cash" type="checkbox" class="form-check-input" @bind="_intake.Purpose.OutrightCash" /><label for="req-cash" class="form-check-label">Outright Cash</label></div>
+                            <div class="form-check"><input id="req-gl" type="checkbox" class="form-check-input" @bind="_intake.Purpose.GuaranteeLetter" /><label for="req-gl" class="form-check-label">Guarantee Letter</label></div>
+                            <div class="form-check"><input id="req-mat" type="checkbox" class="form-check-input" @bind="_intake.Purpose.MaterialAssistance" /><label for="req-mat" class="form-check-label">Material Assistance</label></div>
+                            <div class="form-check"><input id="req-psy" type="checkbox" class="form-check-input" @bind="_intake.Purpose.PsychosocialSupport" /><label for="req-psy" class="form-check-label">Psychosocial Support</label></div>
+                            <div class="form-check"><input id="req-ref" type="checkbox" class="form-check-input" @bind="_intake.Purpose.ReferralService" /><label for="req-ref" class="form-check-label">Referral Service</label></div>
+                        </div>
+                    </div>
+                }
+
+                @* ==================== STEP 4: FAMILY FINANCES, CRISIS & SUPPORT (SECTIONS I-VII) ==================== *@
+                else if (_step == 3)
+                {
+                    <!-- Section I & II -->
+                    <h2 class="h5 fw-bold mb-3" style="color:var(--una-navy);">Sections I–II: Financial Resources &amp; Budget</h2>
+                    <div class="row g-3 mb-4">
+                        <div class="col-md-3">
+                            <label class="form-label fw-semibold">Employed Workers (Count)</label>
+                            <input type="number" min="0" class="form-control" @bind="_intake.Income.EmployedCount" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label fw-semibold">Seasonal Workers (Count)</label>
+                            <input type="number" min="0" class="form-control" @bind="_intake.Income.SeasonalWorkerCount" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label fw-semibold">Combined Family Income (PHP)</label>
+                            <input type="number" step="0.01" min="0" class="form-control" @bind="_intake.Income.CombinedFamilyIncome" />
+                            <div class="form-text">@Intakes.Config.CombinedIncomePeriod</div>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label fw-semibold">Total Monthly Family Expenses (PHP)</label>
+                            <input type="number" step="0.01" min="0" class="form-control" @bind="_intake.Budget.MonthlyExpenses" />
+                        </div>
+
+                        <!-- Insurance (tri-state, ignores printed FALSE) -->
+                        <div class="col-md-4 p-3 border rounded">
+                            <label class="form-label fw-semibold d-block">Insurance Coverage</label>
+                            <div class="d-flex gap-3 mb-2">
+                                <div class="form-check"><input id="ins-yes" type="radio" name="has-ins" class="form-check-input" checked="@(_intake.Income.HasInsurance == true)" @onchange="() => _intake.Income.HasInsurance = true" /><label for="ins-yes" class="form-check-label">Yes</label></div>
+                                <div class="form-check"><input id="ins-no" type="radio" name="has-ins" class="form-check-input" checked="@(_intake.Income.HasInsurance == false)" @onchange="() => OnInsuranceNo()" /><label for="ins-no" class="form-check-label">No</label></div>
+                                <button type="button" class="btn btn-link btn-sm p-0" @onclick="() => _intake.Income.HasInsurance = null">Clear</button>
+                            </div>
+                            @if (_intake.Income.HasInsurance == true)
+                            {
+                                <input type="number" step="0.01" min="0" class="form-control form-control-sm mb-1" placeholder="Coverage / amount (PHP)" @bind="_intake.Income.InsuranceAmount" />
+                                <input class="form-control form-control-sm" placeholder="Insurance provider / details" @bind="_intake.Income.InsuranceDetails" />
+                            }
+                        </div>
+
+                        <!-- Savings -->
+                        <div class="col-md-4 p-3 border rounded">
+                            <label class="form-label fw-semibold d-block">Savings</label>
+                            <div class="d-flex gap-3 mb-2">
+                                <div class="form-check"><input id="sav-yes" type="radio" name="has-sav" class="form-check-input" checked="@(_intake.Income.HasSavings == true)" @onchange="() => _intake.Income.HasSavings = true" /><label for="sav-yes" class="form-check-label">Yes</label></div>
+                                <div class="form-check"><input id="sav-no" type="radio" name="has-sav" class="form-check-input" checked="@(_intake.Income.HasSavings == false)" @onchange="() => OnSavingsNo()" /><label for="sav-no" class="form-check-label">No</label></div>
+                                <button type="button" class="btn btn-link btn-sm p-0" @onclick="() => _intake.Income.HasSavings = null">Clear</button>
+                            </div>
+                            @if (_intake.Income.HasSavings == true)
+                            {
+                                <input type="number" step="0.01" min="0" class="form-control form-control-sm" placeholder="Savings amount (PHP)" @bind="_intake.Income.SavingsAmount" />
+                            }
+                        </div>
+
+                        <!-- Emergency Fund -->
+                        <div class="col-md-4 p-3 border rounded">
+                            <label class="form-label fw-semibold d-block">Emergency Fund</label>
+                            <div class="d-flex gap-3 mb-2">
+                                <div class="form-check"><input id="emg-yes" type="radio" name="has-emg" class="form-check-input" checked="@(_intake.Budget.HasEmergencyFund == true)" @onchange="() => _intake.Budget.HasEmergencyFund = true" /><label for="emg-yes" class="form-check-label">Yes</label></div>
+                                <div class="form-check"><input id="emg-no" type="radio" name="has-emg" class="form-check-input" checked="@(_intake.Budget.HasEmergencyFund == false)" @onchange="() => OnEmergencyNo()" /><label for="emg-no" class="form-check-label">No</label></div>
+                                <button type="button" class="btn btn-link btn-sm p-0" @onclick="() => _intake.Budget.HasEmergencyFund = null">Clear</button>
+                            </div>
+                            @if (_intake.Budget.HasEmergencyFund == true)
+                            {
+                                <input type="number" step="0.01" min="0" class="form-control form-control-sm" placeholder="Emergency fund amount (PHP)" @bind="_intake.Budget.EmergencyFundAmount" />
+                            }
+                        </div>
+                    </div>
+
+                    <!-- Section III -->
+                    <h2 class="h5 fw-bold mb-2" style="color:var(--una-navy);">Section III: Disease Duration &amp; Recent Crisis</h2>
+                    <div class="mb-3 p-3 border rounded bg-light">
+                        <label class="form-label fw-semibold d-block">Disease Duration (single choice)</label>
+                        <div class="d-flex flex-wrap gap-3">
+                            @foreach (var dd in IntakeLists.DiseaseDurations)
+                            {
+                                var val = dd;
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="dis-dur" id="dd-@val"
+                                           checked="@(_intake.Crisis.DiseaseDuration == val)"
+                                           @onchange="() => _intake.Crisis.DiseaseDuration = val" />
+                                    <label class="form-check-label" for="dd-@val">@val</label>
+                                </div>
+                            }
+                        </div>
+                        <div class="form-text">@Intakes.Config.DiseaseDurationThreeMonthRule</div>
+                    </div>
+
+                    <div class="mb-4 p-3 border rounded">
+                        <div class="d-flex flex-wrap gap-3 align-items-center mb-2">
+                            <span class="fw-semibold">Did the family experience a crisis in the past 3 months?</span>
+                            <div class="form-check"><input id="cr-yes" type="radio" name="recent-crisis" class="form-check-input" checked="@(_intake.Crisis.HadRecentCrisis == true)" @onchange="() => OnCrisisToggle(true)" /><label for="cr-yes" class="form-check-label">Yes</label></div>
+                            <div class="form-check"><input id="cr-no" type="radio" name="recent-crisis" class="form-check-input" checked="@(_intake.Crisis.HadRecentCrisis == false)" @onchange="() => OnCrisisToggle(false)" /><label for="cr-no" class="form-check-label">No</label></div>
+                        </div>
+
+                        @if (_intake.Crisis.HadRecentCrisis == true)
+                        {
+                            <div class="d-flex flex-wrap gap-3 mb-2">
+                                <div class="form-check"><input id="cr-hosp" type="checkbox" class="form-check-input" @bind="_intake.Crisis.Hospitalization" /><label for="cr-hosp" class="form-check-label">Hospitalization</label></div>
+                                <div class="form-check"><input id="cr-death" type="checkbox" class="form-check-input" @bind="_intake.Crisis.Death" /><label for="cr-death" class="form-check-label">Death of a family member</label></div>
+                                <div class="form-check"><input id="cr-cat" type="checkbox" class="form-check-input" @bind="_intake.Crisis.CatastrophicIllness" /><label for="cr-cat" class="form-check-label">Catastrophic event (fire, earthquake, flood)</label></div>
+                                <div class="form-check"><input id="cr-dis" type="checkbox" class="form-check-input" @bind="_intake.Crisis.Disablement" /><label for="cr-dis" class="form-check-label">Disablement</label></div>
+                                <div class="form-check"><input id="cr-liv" type="checkbox" class="form-check-input" @bind="_intake.Crisis.LossOfLivelihood" /><label for="cr-liv" class="form-check-label">Loss of livelihood</label></div>
+                                <div class="form-check"><input id="cr-oth" type="checkbox" class="form-check-input" @bind="_intake.Crisis.CrisisOther" /><label for="cr-oth" class="form-check-label">Others</label></div>
+                            </div>
+                            @if (_intake.Crisis.CrisisOther)
+                            {
+                                <div style="max-width:520px;">
+                                    <label class="form-label small fw-semibold una-required">Crisis Others — Details</label>
+                                    <input class="form-control form-control-sm" @bind="_intake.Crisis.OtherDetails" placeholder="Describe the crisis" />
+                                </div>
+                            }
+                        }
+                    </div>
+
+                    <!-- Sections IV & V -->
+                    <div class="row g-3 mb-4">
+                        <div class="col-md-5 p-3 border rounded">
+                            <h3 class="h6 fw-bold" style="color:var(--una-navy);">Section IV: Available Support Systems</h3>
+                            <div class="d-flex flex-column gap-1">
+                                <div class="form-check"><input id="sup-fam" type="checkbox" class="form-check-input" @bind="_intake.Support.Family" /><label for="sup-fam" class="form-check-label">Family</label></div>
+                                <div class="form-check"><input id="sup-rel" type="checkbox" class="form-check-input" @bind="_intake.Support.Relatives" /><label for="sup-rel" class="form-check-label">Relatives</label></div>
+                                <div class="form-check"><input id="sup-frd" type="checkbox" class="form-check-input" @bind="_intake.Support.Friends" /><label for="sup-frd" class="form-check-label">Friends</label></div>
+                                <div class="form-check"><input id="sup-emp" type="checkbox" class="form-check-input" @bind="_intake.Support.Employer" /><label for="sup-emp" class="form-check-label">Employer</label></div>
+                                <div class="form-check"><input id="sup-chr" type="checkbox" class="form-check-input" @bind="_intake.Support.ChurchFaith" /><label for="sup-chr" class="form-check-label">Church or community organization</label></div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-7 p-3 border rounded">
+                            <h3 class="h6 fw-bold" style="color:var(--una-navy);">Section V: External Resources Used</h3>
+                            <div class="d-flex flex-wrap gap-3 mb-2">
+                                <div class="form-check"><input id="ext-ph" type="checkbox" class="form-check-input" checked="@_intake.External.PhilHealth" @onchange="(e) => OnExternalChoice(v => _intake.External.PhilHealth = v, e)" /><label for="ext-ph" class="form-check-label">PhilHealth</label></div>
+                                <div class="form-check"><input id="ext-hc" type="checkbox" class="form-check-input" checked="@_intake.External.HealthCard" @onchange="(e) => OnExternalChoice(v => _intake.External.HealthCard = v, e)" /><label for="ext-hc" class="form-check-label">Health Card</label></div>
+                                <div class="form-check"><input id="ext-gl" type="checkbox" class="form-check-input" checked="@_intake.External.GuaranteeLetter" @onchange="(e) => OnExternalChoice(v => _intake.External.GuaranteeLetter = v, e)" /><label for="ext-gl" class="form-check-label">Guarantee letter from other agencies</label></div>
+                                <div class="form-check"><input id="ext-ms" type="checkbox" class="form-check-input" checked="@_intake.External.MedicalSocialService" @onchange="(e) => OnExternalChoice(v => _intake.External.MedicalSocialService = v, e)" /><label for="ext-ms" class="form-check-label">MSS discount</label></div>
+                                <div class="form-check"><input id="ext-sc" type="checkbox" class="form-check-input" checked="@_intake.External.SeniorCitizenBenefits" @onchange="(e) => OnExternalChoice(v => _intake.External.SeniorCitizenBenefits = v, e)" /><label for="ext-sc" class="form-check-label">Senior citizen discount</label></div>
+                                <div class="form-check"><input id="ext-pw" type="checkbox" class="form-check-input" checked="@_intake.External.PwdBenefits" @onchange="(e) => OnExternalChoice(v => _intake.External.PwdBenefits = v, e)" /><label for="ext-pw" class="form-check-label">PWD discount</label></div>
+                                <div class="form-check"><input id="ext-ot" type="checkbox" class="form-check-input" checked="@_intake.External.ExternalOther" @onchange="(e) => OnExternalChoice(v => _intake.External.ExternalOther = v, e)" /><label for="ext-ot" class="form-check-label">Others</label></div>
+                                <div class="form-check"><input id="ext-na" type="checkbox" class="form-check-input" checked="@_intake.External.NotApplicable" @onchange="OnExternalNotApplicableChanged" /><label for="ext-na" class="form-check-label fw-semibold">Not applicable (exclusive)</label></div>
+                            </div>
+                            @if (_intake.External.ExternalOther && !_intake.External.NotApplicable)
+                            {
+                                <input class="form-control form-control-sm" placeholder="External resources Others — details (required)" @bind="_intake.External.Other" />
+                            }
+                        </div>
+                    </div>
+
+                    <!-- Sections VI & VII -->
+                    <div class="row g-3">
+                        <div class="col-md-6 p-3 border rounded">
+                            <h3 class="h6 fw-bold" style="color:var(--una-navy);">Section VI: Client Self-Help Efforts</h3>
+                            <div class="mb-3">
+                                <div class="small fw-semibold mb-1">1. Did the client successfully seek work or explore extra income sources?</div>
+                                <div class="d-flex gap-3 mb-1">
+                                    <div class="form-check"><input id="sh1-y" type="radio" name="sh1" class="form-check-input" checked="@(_intake.SelfHelp.SoughtWorkOrExtraIncome == true)" @onchange="() => OnSelfHelp1Toggle(true)" /><label for="sh1-y" class="form-check-label">Yes</label></div>
+                                    <div class="form-check"><input id="sh1-n" type="radio" name="sh1" class="form-check-input" checked="@(_intake.SelfHelp.SoughtWorkOrExtraIncome == false)" @onchange="() => OnSelfHelp1Toggle(false)" /><label for="sh1-n" class="form-check-label">No</label></div>
+                                </div>
+                                @if (_intake.SelfHelp.SoughtWorkOrExtraIncome == true)
+                                {
+                                    <input class="form-control form-control-sm" placeholder="Optional details" @bind="_intake.SelfHelp.EmploymentDetails" />
+                                }
+                            </div>
+                            <div>
+                                <div class="small fw-semibold mb-1">2. Did the client successfully contact a relevant organization?</div>
+                                <div class="d-flex gap-3 mb-1">
+                                    <div class="form-check"><input id="sh2-y" type="radio" name="sh2" class="form-check-input" checked="@(_intake.SelfHelp.ContactedRelevantOrg == true)" @onchange="() => OnSelfHelp2Toggle(true)" /><label for="sh2-y" class="form-check-label">Yes</label></div>
+                                    <div class="form-check"><input id="sh2-n" type="radio" name="sh2" class="form-check-input" checked="@(_intake.SelfHelp.ContactedRelevantOrg == false)" @onchange="() => OnSelfHelp2Toggle(false)" /><label for="sh2-n" class="form-check-label">No</label></div>
+                                </div>
+                                @if (_intake.SelfHelp.ContactedRelevantOrg == true)
+                                {
+                                    <input class="form-control form-control-sm" placeholder="Optional organization details" @bind="_intake.SelfHelp.OrganizationalDetails" />
+                                }
+                            </div>
+                        </div>
+
+                        <div class="col-md-6 p-3 border rounded">
+                            <h3 class="h6 fw-bold" style="color:var(--una-navy);">Section VII: Vulnerability &amp; Risk Factors</h3>
+                            <div class="mb-2">
+                                <div class="small fw-semibold">1. Household includes elderly, child in need, PWD, or pregnant member?</div>
+                                <div class="d-flex gap-3">
+                                    <div class="form-check"><input id="rk1-y" type="radio" name="rk1" class="form-check-input" checked="@(_intake.Risks.HasVulnerableMember == true)" @onchange="() => OnVulnerableMemberToggle(true)" /><label for="rk1-y" class="form-check-label">Yes</label></div>
+                                    <div class="form-check"><input id="rk1-n" type="radio" name="rk1" class="form-check-input" checked="@(_intake.Risks.HasVulnerableMember == false)" @onchange="() => OnVulnerableMemberToggle(false)" /><label for="rk1-n" class="form-check-label">No</label></div>
+                                </div>
+                                @if (_intake.Risks.HasVulnerableMember == true)
+                                {
+                                    <div class="d-flex flex-wrap gap-2 mt-1 small">
+                                        <div class="form-check"><input id="v-eld" type="checkbox" class="form-check-input" @bind="_intake.Risks.ElderlyHouseholdMembers" /><label for="v-eld" class="form-check-label">Elderly</label></div>
+                                        <div class="form-check"><input id="v-chd" type="checkbox" class="form-check-input" @bind="_intake.Risks.ChildInNeed" /><label for="v-chd" class="form-check-label">Child in need</label></div>
+                                        <div class="form-check"><input id="v-pwd" type="checkbox" class="form-check-input" @bind="_intake.Risks.PersonWithDisability" /><label for="v-pwd" class="form-check-label">PWD</label></div>
+                                        <div class="form-check"><input id="v-prg" type="checkbox" class="form-check-input" @bind="_intake.Risks.PregnantMember" /><label for="v-prg" class="form-check-label">Pregnant</label></div>
+                                    </div>
+                                }
+                            </div>
+                            <div class="mb-2">
+                                <div class="small fw-semibold">2. Is a household member physically or mentally unable to work?</div>
+                                <div class="d-flex gap-3">
+                                    <div class="form-check"><input id="rk2-y" type="radio" name="rk2" class="form-check-input" checked="@(_intake.Risks.HasUnableToWorkMember == true)" @onchange="() => _intake.Risks.HasUnableToWorkMember = true" /><label for="rk2-y" class="form-check-label">Yes</label></div>
+                                    <div class="form-check"><input id="rk2-n" type="radio" name="rk2" class="form-check-input" checked="@(_intake.Risks.HasUnableToWorkMember == false)" @onchange="() => _intake.Risks.HasUnableToWorkMember = false" /><label for="rk2-n" class="form-check-label">No</label></div>
+                                </div>
+                            </div>
+                            <div>
+                                <div class="small fw-semibold">3. Is stable employment hard to secure?</div>
+                                <div class="d-flex gap-3">
+                                    <div class="form-check"><input id="rk3-y" type="radio" name="rk3" class="form-check-input" checked="@(_intake.Risks.HardToSecureEmployment == true)" @onchange="() => _intake.Risks.HardToSecureEmployment = true" /><label for="rk3-y" class="form-check-label">Yes</label></div>
+                                    <div class="form-check"><input id="rk3-n" type="radio" name="rk3" class="form-check-input" checked="@(_intake.Risks.HardToSecureEmployment == false)" @onchange="() => _intake.Risks.HardToSecureEmployment = false" /><label for="rk3-n" class="form-check-label">No</label></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                @* ==================== STEP 5: CLIENT SECTOR, 6-MONTH INCOME & CASE NOTES ==================== *@
+                else if (_step == 4)
+                {
+                    <h2 class="h5 fw-bold mb-2" style="color:var(--una-navy);">Section VIII: Client Sector &amp; Circumstances</h2>
+
+                    <div class="mb-3 p-3 border rounded">
+                        <label class="form-label fw-semibold una-required">Target Sector (GIS Codes — separate from Program &amp; Subcategory)</label>
+                        <div class="d-flex flex-wrap gap-3">
+                            @foreach (var ts in IntakeLists.TargetSectors)
+                            {
+                                var sectorCode = ts.Code;
+                                var checkedNow = _intake.SectorClass.TargetSectors.Contains(sectorCode);
+                                <div class="form-check">
+                                    <input id="@($"ts-{sectorCode}")" type="checkbox" class="form-check-input"
+                                           checked="@checkedNow"
+                                           @onchange="(e) => OnTargetSectorChanged(sectorCode, e.Value is bool b && b)" />
+                                    <label for="@($"ts-{sectorCode}")" class="form-check-label" title="@ts.Name"><strong>@sectorCode</strong></label>
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="mb-3 p-3 border rounded">
+                        <label class="form-label fw-semibold">Subcategory</label>
+                        <div class="d-flex flex-wrap gap-3 mb-2">
+                            @foreach (var sub in IntakeLists.Subcategories)
+                            {
+                                var s = sub;
+                                var has = _intake.SectorClass.Subcategories.Contains(s);
+                                <div class="form-check">
+                                    <input id="sub-@s" type="checkbox" class="form-check-input"
+                                           checked="@has"
+                                           @onchange="(e) => OnSubcategoryChanged(s, e.Value is bool b && b)" />
+                                    <label for="sub-@s" class="form-check-label">@s</label>
+                                </div>
+                            }
+                        </div>
+
+                        <div class="row g-2">
+                            @if (_intake.SectorClass.Subcategories.Contains("Below Minimum Wage Earner"))
+                            {
+                                <div class="col-md-5">
+                                    <label class="form-label small fw-semibold una-required">Approximate Monthly Income (PHP) — Below Minimum Wage</label>
+                                    <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_intake.SectorClass.BelowMinimumMonthlyIncome" />
+                                </div>
+                            }
+                            @if (_intake.SectorClass.Subcategories.Contains("Others"))
+                            {
+                                <div class="col-md-7">
+                                    <label class="form-label small fw-semibold una-required">Subcategory Others — Description</label>
+                                    <input class="form-control form-control-sm" @bind="_intake.SectorClass.Other" placeholder="Describe subcategory" />
+                                </div>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="mb-4 p-3 border rounded">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="fw-semibold">Disability Types</span>
+                            <div class="form-check mb-0">
+                                <input id="show-dis" type="checkbox" class="form-check-input"
+                                       checked="@(_intake.SectorClass.TargetSectors.Contains("PWD") || _intake.SectorClass.ShowDisabilityTypes)"
+                                       disabled="@_intake.SectorClass.TargetSectors.Contains("PWD")"
+                                       @onchange="(e) => OnShowDisabilityToggle(e.Value is bool b && b)" />
+                                <label for="show-dis" class="form-check-label small">Specify disability types</label>
+                            </div>
+                        </div>
+
+                        @if (_intake.SectorClass.TargetSectors.Contains("PWD") || _intake.SectorClass.ShowDisabilityTypes)
+                        {
+                            <div class="d-flex flex-wrap gap-3">
+                                @foreach (var dt in IntakeLists.DisabilityTypes)
+                                {
+                                    var dType = dt;
+                                    var has = _intake.SectorClass.DisabilityTypes.Contains(dType);
+                                    <div class="form-check">
+                                        <input id="dt-@dType" type="checkbox" class="form-check-input"
+                                               checked="@has"
+                                               @onchange="(e) => ToggleList(_intake.SectorClass.DisabilityTypes, dType, e.Value is bool b && b)" />
+                                        <label for="dt-@dType" class="form-check-label">@dType</label>
+                                    </div>
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="small text-muted">Shown automatically when PWD is selected or when disability details are relevant.</div>
+                        }
+                    </div>
+
+                    <!-- 6-Month Income -->
+                    <div class="mb-4">
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                            <div>
+                                <h2 class="h5 fw-bold mb-0" style="color:var(--una-navy);">Income Over the Past Six Months</h2>
+                                <div class="small text-muted">Enter the 6-month total per selected source. Kept separate from monthly &amp; combined family income.</div>
+                            </div>
+                            <div class="p-2 px-3 rounded border bg-light">
+                                <span class="small text-muted">Total (Past 6 Months):</span>
+                                <strong class="ms-1 fs-6" style="color:var(--una-navy);">PHP @IntakeCalculations.SixMonthTotal(_intake.SixMonthIncomes).ToString("N2")</strong>
+                            </div>
+                        </div>
+
+                        <div class="una-table-wrap border rounded">
+                            <table class="una-table">
+                                <thead><tr><th style="width:60px;">Include</th><th>Group</th><th>Income Source (Past 6 Months)</th><th style="width:200px;">Total Amount (PHP)</th></tr></thead>
+                                <tbody>
+                                    @foreach (var s6 in _intake.SixMonthIncomes.OrderBy(x => x.Order))
+                                    {
+                                        var item = s6;
+                                        var incomplete = item.IsSelected && item.Amount is null;
+                                        <tr class="@(incomplete ? "table-warning" : "")">
+                                            <td>
+                                                <input type="checkbox" class="form-check-input"
+                                                       checked="@item.IsSelected"
+                                                       @onchange="(e) => OnSixMonthToggle(item, e.Value is bool b && b)" />
+                                            </td>
+                                            <td class="small text-muted">@item.Order. @item.Group</td>
+                                            <td>
+                                                <div class="fw-semibold">@item.Category</div>
+                                                @if (item.Order == 7 && item.IsSelected)
+                                                {
+                                                    <input class="form-control form-control-sm mt-1" placeholder="Specify other income source (required)" @bind="item.OtherDescription" />
+                                                }
+                                            </td>
+                                            <td>
+                                                @if (item.IsSelected)
+                                                {
+                                                    <input type="number" step="0.01" min="0"
+                                                           class="form-control form-control-sm"
+                                                           @bind="item.Amount"
+                                                           placeholder="Enter 6-mo PHP" />
+                                                    @if (incomplete)
+                                                    {
+                                                        <div class="small text-danger mt-1">Amount required when selected.</div>
+                                                    }
+                                                }
+                                                else
+                                                {
+                                                    <span class="small text-muted">Select source to enter amount</span>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Sections IX & X -->
+                    <h2 class="h5 fw-bold mb-2" style="color:var(--una-navy);">Sections IX–X: Case Notes</h2>
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label class="form-label fw-semibold una-required">IX. Problem Presented</label>
+                            <textarea rows="3" class="form-control" @bind="_intake.Assessment.ProblemPresented"
+                                      placeholder="Client's description of the situation, immediate need, and reason for requesting assistance…"></textarea>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label fw-semibold una-required">X. Social Worker's Assessment</label>
+                            <textarea rows="4" class="form-control" @bind="_intake.Assessment.SocialWorkerAssessment"
+                                      placeholder="Social worker's professional assessment (wording preserved verbatim; no automatic eligibility or approval decision is generated)…"></textarea>
+                        </div>
+                    </div>
+                }
+
+                @* ==================== STEP 6: ASSISTANCE, CONSENT, SIGNATURES & REVIEW ==================== *@
+                else
+                {
+                    <h2 class="h5 fw-bold mb-3" style="color:var(--una-navy);">Assistance, Referral &amp; Funding</h2>
+
+                    <div class="row g-3 mb-4">
+                        <div class="col-md-4 p-3 border rounded">
+                            <h3 class="h6 fw-bold" style="color:var(--una-navy);">Financial Assistance</h3>
+                            <div class="form-check"><input id="fa-med" type="checkbox" class="form-check-input" @bind="_intake.Plan.MedicalAssistance" /><label for="fa-med" class="form-check-label">Medical</label></div>
+                            <div class="form-check"><input id="fa-fun" type="checkbox" class="form-check-input" @bind="_intake.Plan.FuneralAssistance" /><label for="fa-fun" class="form-check-label">Funeral</label></div>
+                            <div class="form-check"><input id="fa-trn" type="checkbox" class="form-check-input" @bind="_intake.Plan.TransportationAssistance" /><label for="fa-trn" class="form-check-label">Transportation</label></div>
+                            <div class="form-check"><input id="fa-edu" type="checkbox" class="form-check-input" @bind="_intake.Plan.EducationalAssistance" /><label for="fa-edu" class="form-check-label">Educational</label></div>
+                            <div class="form-check"><input id="fa-fod" type="checkbox" class="form-check-input" @bind="_intake.Plan.FoodAssistance" /><label for="fa-fod" class="form-check-label">Food Assistance</label></div>
+                            <div class="form-check"><input id="fa-csh" type="checkbox" class="form-check-input" @bind="_intake.Plan.CashRelief" /><label for="fa-csh" class="form-check-label">Cash Relief Assistance</label></div>
+                        </div>
+
+                        <div class="col-md-4 p-3 border rounded">
+                            <h3 class="h6 fw-bold" style="color:var(--una-navy);">Material Assistance</h3>
+                            <div class="form-check"><input id="ma-fpk" type="checkbox" class="form-check-input" @bind="_intake.Plan.FoodPacks" /><label for="ma-fpk" class="form-check-label">Family Food Packs</label></div>
+                            <div class="form-check"><input id="ma-ofi" type="checkbox" class="form-check-input" checked="@_intake.Plan.OtherFoodItems" @onchange="OnOtherFoodItemsChanged" /><label for="ma-ofi" class="form-check-label">Other Food Items</label></div>
+                            @if (_intake.Plan.OtherFoodItems)
+                            {
+                                <input class="form-control form-control-sm my-1" placeholder="Specify other food items (required)" @bind="_intake.Plan.OtherFoodAssistance" />
+                            }
+                            <div class="form-check"><input id="ma-hyg" type="checkbox" class="form-check-input" @bind="_intake.Plan.HygieneKits" /><label for="ma-hyg" class="form-check-label">Hygiene &amp; Sleeping Kits</label></div>
+                            <div class="form-check"><input id="ma-ast" type="checkbox" class="form-check-input" @bind="_intake.Plan.AssistiveDevices" /><label for="ma-ast" class="form-check-label">Assistive Devices &amp; Technologies</label></div>
+                            <div class="form-check"><input id="ma-ric" type="checkbox" class="form-check-input" @bind="_intake.Plan.RiceAssistance" /><label for="ma-ric" class="form-check-label">Rice</label></div>
+                        </div>
+
+                        <div class="col-md-4 p-3 border rounded">
+                            <h3 class="h6 fw-bold" style="color:var(--una-navy);">Psychosocial &amp; Onward Referral</h3>
+                            <div class="form-check"><input id="ps-pfa" type="checkbox" class="form-check-input" @bind="_intake.Plan.PsychologicalFirstAid" /><label for="ps-pfa" class="form-check-label">Psychosocial First Aid (PFA)</label></div>
+                            <div class="form-check mb-2"><input id="ps-cns" type="checkbox" class="form-check-input" @bind="_intake.Plan.Counseling" /><label for="ps-cns" class="form-check-label">Social Work Counseling</label></div>
+                            <div class="form-check"><input id="ps-ref" type="checkbox" class="form-check-input" checked="@_intake.Plan.OnwardReferral" @onchange="OnReferralChanged" /><label for="ps-ref" class="form-check-label fw-semibold">Referral (No monetary amount required)</label></div>
+                            @if (_intake.Plan.OnwardReferral)
+                            {
+                                <input class="form-control form-control-sm mt-2 mb-1" placeholder="Referred to (office/agency) *" @bind="_intake.Plan.ReferredToOffice" />
+                                <textarea rows="2" class="form-control form-control-sm" placeholder="Referral details *" @bind="_intake.Plan.ReferralNotes"></textarea>
+                            }
+                        </div>
+                    </div>
+
+                    <!-- Dynamic Assistance Details Table -->
+                    <div class="mb-4">
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                            <div>
+                                <h3 class="h6 fw-bold mb-0" style="color:var(--una-navy);">Assistance Details (Pending Review — Not Auto-Approved or Disbursed)</h3>
+                                <div class="small text-muted">Requested amount in Step 3: <strong>@(_intake.Purpose.AmountNeeded is null ? "—" : $"PHP {_intake.Purpose.AmountNeeded:N2}")</strong> &middot; Leave empty for referral-only visits.</div>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <button type="button" class="btn btn-sm btn-una-primary" @onclick="AddAssistanceRow">+ Add Assistance Row (@_intake.AssistanceEntries.Count)</button>
+                            </div>
+                        </div>
+
+                        @if (_intake.AssistanceEntries.Count == 0)
+                        {
+                            <div class="una-empty py-3">No monetary assistance rows added (optional for non-cash referrals). Click "+ Add Assistance Row" to record assistance entries.</div>
+                        }
+                        else
+                        {
+                            <div class="una-table-wrap border rounded">
+                                <table class="una-table">
+                                    <thead><tr><th style="width:65px;">Row</th><th>Purpose of Assistance</th><th style="width:180px;">Amount (PHP)</th><th style="min-width:230px;">Fund Source</th><th style="width:80px;"></th></tr></thead>
+                                    <tbody>
+                                        @for (var i = 0; i < _intake.AssistanceEntries.Count; i++)
+                                        {
+                                            var idx = i;
+                                            var a = _intake.AssistanceEntries[idx];
+                                            var selectedFund = GetFundSourceDropdownValue(a);
+                                            <tr>
+                                                <td class="small fw-semibold">#@(idx + 1)</td>
+                                                <td><input id="asst-purpose-@idx" class="form-control form-control-sm" @bind="a.Purpose" placeholder="Purpose" /></td>
+                                                <td><input id="asst-amt-@idx" type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="a.Amount" placeholder="Optional for referral" /></td>
+                                                <td>
+                                                    <select id="asst-fund-@idx"
+                                                            class="form-select form-select-sm"
+                                                            aria-label="Fund Source for row @(idx + 1)"
+                                                            value="@selectedFund"
+                                                            @onchange="(e) => OnFundSourceSelectionChanged(a, e)">
+                                                        <option value="">@IntakeLists.FundSourcePlaceholderLabel</option>
+                                                        @foreach (var fs in Intakes.Config.GetFundSourceOptions())
+                                                        {
+                                                            <option value="@fs">@fs</option>
+                                                        }
+                                                        <option value="@IntakeLists.FundSourceOtherValue">@IntakeLists.FundSourceOtherLabel</option>
+                                                    </select>
+                                                    @if (selectedFund == IntakeLists.FundSourceOtherValue)
+                                                    {
+                                                        <div class="mt-1">
+                                                            <label for="asst-fund-other-@idx" class="form-label small fw-semibold mb-1 una-required">Specify Other Fund Source</label>
+                                                            <input id="asst-fund-other-@idx"
+                                                                   class="form-control form-control-sm"
+                                                                   value="@a.FundSource"
+                                                                   @oninput="(e) => OnOtherFundSourceInput(a, e)"
+                                                                   placeholder="Enter fund source name" />
+                                                        </div>
+                                                    }
+                                                </td>
+                                                <td>
+                                                    <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => _intake.AssistanceEntries.RemoveAt(idx)">Remove</button>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Consent & Signatures -->
+                    <div class="p-3 border rounded bg-light mb-4">
+                        <h3 class="h6 fw-bold mb-2" style="color:var(--una-navy);">Declaration, Consent &amp; Signatories</h3>
+                        <p class="small p-2 rounded border bg-white mb-3">@Intakes.Config.ConsentDeclarationText</p>
+
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold una-required">Client / Representative Printed Name</label>
+                                <input class="form-control" @bind="_intake.Consent.PrintedName" />
+                                <div class="form-text">Pre-filled from confirmed client or authorized representative; acknowledgment &amp; signature verification remain manual.</div>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold una-required">Signature / Thumbmark Documentation</label>
+                                <select class="form-select" @bind="_intake.Consent.VerificationMethod">
+                                    @foreach (var vm in IntakeLists.VerificationMethods) { <option value="@vm">@vm</option> }
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold">Signed Physical Form Reference ID</label>
+                                <input class="form-control" @bind="_intake.Consent.SignedFormReference" placeholder="Records file / scanned form reference" />
+                            </div>
+                            <div class="col-12">
+                                <div class="form-check">
+                                    <input id="consent-ack" type="checkbox" class="form-check-input" @bind="_intake.Consent.ConsentAcknowledged" />
+                                    <label for="consent-ack" class="form-check-label fw-semibold una-required">
+                                        Client / authorized representative has read, understood, and acknowledged the Declaration and Consent.
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="row g-3 border-top pt-3">
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold una-required">Interviewed By (Social Worker)</label>
+                                <input class="form-control" @bind="_intake.Consent.InterviewerName" />
+                                <div class="form-check mt-1">
+                                    <input id="int-sig" type="checkbox" class="form-check-input" @bind="_intake.Consent.InterviewerSignatureConfirmed" />
+                                    <label for="int-sig" class="form-check-label small">Signed form documented</label>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold">Encoded By (UNA Staff)</label>
+                                <input class="form-control" value="@_intake.EncodedByName" readonly />
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold">Reviewed &amp; Approved By (Authorized Official)</label>
+                                <input class="form-control" value="@(string.IsNullOrWhiteSpace(_intake.ReviewedByName) ? "Pending Authorized Reviewer Sign-Off" : _intake.ReviewedByName)" readonly />
+                                <div class="form-text">Only an authorized reviewing official can sign off after submission.</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Consolidated Review Summary & Optional Sheet Outputs -->
+                    <div class="mb-3">
+                        <h3 class="h5 fw-bold mb-2" style="color:var(--una-navy);">Consolidated Review Summary</h3>
+                        <IntakeSheetSummary Intake="_intake" IsReadOnly="IsReadOnly" OnJumpToStep="GoStep" />
+                    </div>
+
+                    <details class="small text-muted">
+                        <summary style="cursor:pointer; color:var(--una-navy); font-weight:600;">Configurable CBSS Rules Pending Office Confirmation</summary>
+                        <ul class="mt-2 mb-0">
+                            @foreach (var item in IntakeOfficeConfig.PendingCbssConfirmations)
+                            {
+                                <li>@item</li>
+                            }
+                        </ul>
+                    </details>
+                }
+
+                </fieldset>
+            </div>
+
+            <div class="una-card__header border-top bg-light justify-content-between">
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-outline-secondary" disabled="@(_step == 0)" @onclick="() => GoStep(_step - 1)">
+                        &larr; Back
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary" disabled="@(_step == 5)" @onclick="() => GoStep(_step + 1)">
+                        Next &rarr;
+                    </button>
+                </div>
+
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-outline-primary"
+                            disabled="@(_busy || IsReadOnly)"
+                            @onclick="() => SaveVisitAsync(submitForReview: false)">
+                        Save Draft
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary"
+                            disabled="@(_step == 5)"
+                            @onclick="() => GoStep(5)">
+                        Review
+                    </button>
+                    <button type="button" class="btn btn-una-crimson"
+                            disabled="@(_busy || IsReadOnly || ((_client.Status == CaseStatus.PendingDocuments || _client.DocumentsTotal == 0 || _client.DocumentsComplete < _client.DocumentsTotal) && Intakes.Config.RequireDocumentVerification))"
+                            @onclick="() => SaveVisitAsync(submitForReview: true)">
+                        @(_busy ? "Submitting…" : "Submit for Review")
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @* Resume Drafts Modal *@
+    <UnaModal @bind-IsOpen="_resumeModalOpen" Title="Resume Saved Intake Draft" Size="lg">
+        <ChildContent>
+            @if (_drafts.Count == 0)
+            {
+                <div class="una-empty">No saved intake drafts found for your caseload.</div>
+            }
+            else
+            {
+                var pagedModalDrafts = PagedDrafts;
+                <div class="una-table-wrap">
+                    <table class="una-table">
+                        <thead><tr><th>Intake ID</th><th>Client</th><th>Visit Date</th><th>Program</th><th>Last Saved</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var d in pagedModalDrafts.Items)
+                            {
+                                var draft = d;
+                                <tr>
+                                    <td class="fw-semibold">@draft.IntakeCode</td>
+                                    <td>@draft.ClientDisplayName</td>
+                                    <td>@(draft.VisitDate?.ToString("MM/dd/yyyy") ?? "—")</td>
+                                    <td>@draft.Program</td>
+                                    <td class="small text-muted">@draft.UpdatedAt.ToLocalTime().ToString("MM/dd/yyyy HH:mm")</td>
+                                    <td>
+                                        <button type="button" class="btn btn-sm btn-una-primary" @onclick="() => ResumeDraft(draft)">Resume</button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                <PaginationBar Info="pagedModalDrafts.Info"
+                               AlwaysVisible="true"
+                               AriaLabel="Resume saved intake drafts pagination"
+                               OnPageChanged="OnDraftPageChanged" />
+            }
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" @onclick="() => _resumeModalOpen = false">Close</button>
+        </Footer>
+    </UnaModal>
+
+    @* Visit History Modal (Returning Clients) *@
+    <UnaModal @bind-IsOpen="_visitsModalOpen" Title="Client Intake Visits (Preserved History)" Size="lg">
+        <ChildContent>
+            @{
+                var pagedVisits = PagedVisits;
+            }
+            <div class="una-filters">
+                <div class="una-filter-field">
+                    <label for="visit-hist-q">Search</label>
+                    <input id="visit-hist-q" class="form-control form-control-sm"
+                           value="@_visitSearch" @oninput="OnVisitSearchChanged"
+                           placeholder="Intake ID, program, or staff…" />
+                </div>
+                <div class="una-filter-field">
+                    <label for="visit-hist-type">Client Type</label>
+                    <select id="visit-hist-type" class="form-select form-select-sm"
+                            value="@_visitTypeFilter" @onchange="OnVisitTypeChanged">
+                        <option value="">All Types</option>
+                        <option value="New">New</option>
+                        <option value="Returning">Returning</option>
+                    </select>
+                </div>
+                <div class="una-filter-field">
+                    <label for="visit-hist-status">Status</label>
+                    <select id="visit-hist-status" class="form-select form-select-sm"
+                            value="@_visitStatusFilter" @onchange="OnVisitStatusChanged">
+                        <option value="">All Statuses</option>
+                        @foreach (var st in Enum.GetValues<IntakeWorkflowStatus>())
+                        {
+                            <option value="@st.ToString()">@st.Label()</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ClearVisitFilters">Clear</button>
+                </div>
+            </div>
+            @if (pagedVisits.Items.Count == 0)
+            {
+                <div class="una-empty">No intake visits match the current filters.</div>
+            }
+            else
+            {
+                <div class="una-table-wrap">
+                    <table class="una-table">
+                        <thead><tr><th>Intake ID</th><th>Visit Date</th><th>Program</th><th>Status</th><th>Encoded By</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var v in pagedVisits.Items)
+                            {
+                                var visit = v;
+                                <tr>
+                                    <td class="fw-semibold">@visit.IntakeCode</td>
+                                    <td>@(visit.VisitDate?.ToString("MM/dd/yyyy") ?? "—")</td>
+                                    <td>@visit.Program (@visit.ClientType)</td>
+                                    <td><span class="badge text-bg-light border">@visit.Status.Label()</span></td>
+                                    <td class="small">@visit.EncodedByName</td>
+                                    <td>
+                                        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => OpenVisitRecord(visit)">Open</button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <PaginationBar Info="pagedVisits.Info"
+                               AlwaysVisible="true"
+                               AriaLabel="Client intake visits pagination"
+                               OnPageChanged="p => _visitPage = p" />
+            }
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" @onclick="() => _visitsModalOpen = false">Close</button>
+        </Footer>
+    </UnaModal>
+
+    @* Conditional Change Discard Confirmation Modal *@
+    <UnaModal @bind-IsOpen="_confirmDiscardOpen" Title="Confirm Clearing Conditional Details" Size="sm" CloseOnBackdrop="false">
+        <ChildContent>
+            <p class="mb-0">@_confirmDiscardMessage</p>
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" @onclick="CancelDiscard">Keep Existing Details</button>
+            <button type="button" class="btn btn-una-crimson" @onclick="ConfirmDiscard">Clear &amp; Apply Change</button>
+        </Footer>
+    </UnaModal>
+
+    @* Unsaved Draft Leave Guard Modal *@
+    <UnaModal @bind-IsOpen="_leaveModalOpen" Title="Unsaved Intake Changes" Size="sm" CloseOnBackdrop="false">
+        <ChildContent>
+            <p class="mb-0">You have unsaved changes in this intake draft. Leave without saving?</p>
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" @onclick="CancelLeavePage">Stay &amp; Continue Editing</button>
+            <button type="button" class="btn btn-una-crimson" @onclick="ConfirmLeavePage">Leave Without Saving</button>
+        </Footer>
+    </UnaModal>
+</AccessGuard>
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+    [Parameter] public string? IntakeId { get; set; }
+
+    private sealed record StepDescriptor(string ShortTitle, string Title, string Sheets);
+    private static readonly StepDescriptor[] StepMeta =
+    {
+        new("Visit Details", "Step 1 — Visit Details", "Information Sheet, p. 1 / General Intake Sheet, p. 1"),
+        new("Client Verification & Beneficiary", "Step 2 — Client Verification & Beneficiary", "Information Sheet, p. 1 / General Intake Sheet, p. 1"),
+        new("Family & Assistance", "Step 3 — Family and Assistance Information", "Information Sheet, pp. 1–2 / General Intake Sheet, p. 1"),
+        new("Financial & Crisis", "Step 4 — Financial and Crisis Assessment", "General Intake Sheet, p. 1 / Sections I–VII"),
+        new("Classification & Assessment", "Step 5 — Client Classification and Assessment", "General Intake Sheet, p. 2 / Sections VIII–X"),
+        new("Assistance & Review", "Step 6 — Assistance and Review", "Information Sheet, p. 1 / General Intake Sheet, p. 2")
+    };
+
+    private const int HubPageSize = 12;
+    private string _hubAction = "returning";
+    private bool _hubBusy;
+    private int _draftPage = 1;
+    private int _returningPage = 1;
+
+    private PagedResult<IntakeVisitSummary> PagedDrafts => Paging.Page(_drafts, _draftPage, HubPageSize);
+    private PagedResult<ReturningClientMatch> PagedReturningClients => Paging.Page(_searchResults ?? new(), _returningPage, HubPageSize);
+
+    private string _visitSearch = "";
+    private string _visitTypeFilter = "";
+    private string _visitStatusFilter = "";
+    private int _visitPage = 1;
+
+    private IEnumerable<IntakeVisitSummary> FilteredVisits
+    {
+        get
+        {
+            IEnumerable<IntakeVisitSummary> q = _visits;
+            if (!string.IsNullOrWhiteSpace(_visitSearch))
+            {
+                var term = _visitSearch.Trim();
+                q = q.Where(v =>
+                    v.IntakeCode.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    v.Program.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    v.EncodedByName.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+            if (!string.IsNullOrWhiteSpace(_visitTypeFilter))
+                q = q.Where(v => string.Equals(v.ClientType, _visitTypeFilter, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrWhiteSpace(_visitStatusFilter) && Enum.TryParse<IntakeWorkflowStatus>(_visitStatusFilter, out var st))
+                q = q.Where(v => v.Status == st);
+            return q;
+        }
+    }
+
+    private PagedResult<IntakeVisitSummary> PagedVisits => Paging.Page(FilteredVisits, _visitPage, HubPageSize);
+
+    private void OpenVisitsModal()
+    {
+        ClearVisitFilters();
+        _visitsModalOpen = true;
+    }
+
+    private void OnVisitSearchChanged(ChangeEventArgs e)
+    {
+        _visitSearch = e.Value?.ToString() ?? "";
+        _visitPage = 1;
+    }
+
+    private void OnVisitTypeChanged(ChangeEventArgs e)
+    {
+        _visitTypeFilter = e.Value?.ToString() ?? "";
+        _visitPage = 1;
+    }
+
+    private void OnVisitStatusChanged(ChangeEventArgs e)
+    {
+        _visitStatusFilter = e.Value?.ToString() ?? "";
+        _visitPage = 1;
+    }
+
+    private void ClearVisitFilters()
+    {
+        _visitSearch = "";
+        _visitTypeFilter = "";
+        _visitStatusFilter = "";
+        _visitPage = 1;
+    }
+
+    private ClientDetail? _client;
+    private IntakeForm? _intake;
+    private List<IntakeVisitSummary> _visits = new();
+    private List<IntakeVisitSummary> _drafts = new();
+    private int _step;
+    private bool _busy;
+    private string? _loadError;
+    private string? _successMessage;
+    private List<string> _errors = new();
+
+    // Returning search
+    private string _searchTerm = "";
+    private DateTime? _searchDob;
+    private List<ReturningClientMatch>? _searchResults;
+
+    // Modals
+    private bool _resumeModalOpen;
+    private bool _visitsModalOpen;
+    private bool _confirmDiscardOpen;
+    private string _confirmDiscardMessage = "";
+    private Action? _pendingDiscardAction;
+    private string _savedIntakeSnapshot = "";
+    private bool _allowNavigationOnce;
+    private bool _leaveModalOpen;
+    private string? _pendingTargetLocation;
+
+    private bool IsReadOnly => _intake is not null && (_intake.Status != IntakeWorkflowStatus.Draft || _client?.Status == CaseStatus.Closed);
+    private bool HasUnsavedIntakeChanges =>
+        _intake is not null && !IsReadOnly && !_busy && !string.Equals(CaptureIntakeSnapshot(_intake), _savedIntakeSnapshot, StringComparison.Ordinal);
+
+    private static string CaptureIntakeSnapshot(IntakeForm f) => JsonSerializer.Serialize(new
+    {
+        f.Visit,
+        f.Information,
+        f.Beneficiary,
+        f.PreviousAidEntries,
+        f.FamilyMembers,
+        f.Purpose,
+        f.Income,
+        f.Budget,
+        f.Crisis,
+        f.Support,
+        f.External,
+        f.SelfHelp,
+        f.Risks,
+        f.SectorClass,
+        f.SixMonthIncomes,
+        f.Assessment,
+        f.Plan,
+        f.AssistanceEntries,
+        f.Consent
+    });
+
+    private void OnBeforeInternalNavigation(LocationChangingContext context)
+    {
+        if (_allowNavigationOnce || !HasUnsavedIntakeChanges) return;
+        context.PreventNavigation();
+        _pendingTargetLocation = context.TargetLocation;
+        _leaveModalOpen = true;
+    }
+
+    private void CancelLeavePage()
+    {
+        _leaveModalOpen = false;
+        _pendingTargetLocation = null;
+    }
+
+    private void ConfirmLeavePage()
+    {
+        var target = _pendingTargetLocation;
+        _leaveModalOpen = false;
+        _pendingTargetLocation = null;
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            _allowNavigationOnce = true;
+            Nav.NavigateTo(target);
+        }
+    }
+
+    // Step 2 read-only / edit state & beneficiary/representative snapshot reuse
+    private bool _editingClientInfo;
+    private bool _editingBeneficiaryInfo;
+    private BeneficiaryInfo? _registeredBeneficiarySnapshot;
+    private InformationSheet? _registeredRepresentativeSnapshot;
+    private string _autoPrintedName = "";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loadError = null;
+        _errors.Clear();
+        _allowNavigationOnce = false;
+        _leaveModalOpen = false;
+        _pendingTargetLocation = null;
+
+        if (string.IsNullOrWhiteSpace(Id))
+        {
+            _client = null;
+            _intake = null;
+            _visits.Clear();
+            if (_hubAction == "drafts")
+            {
+                var dRes = await Intakes.ListDraftsAsync();
+                _drafts = dRes.Success ? dRes.Value! : new();
+                _draftPage = PageInfo.Clamp(_draftPage, HubPageSize, _drafts.Count);
+            }
+            else if (_hubAction == "returning" && _searchResults is null)
+            {
+                await SearchReturningAsync();
+            }
+            Breadcrumbs.SetForRole(UserRole.FocalPerson, new BreadcrumbItem("New Intake", null));
+            return;
+        }
+
+        var cRes = await Clients.GetAsync(Id);
+        if (!cRes.Success)
+        {
+            _loadError = cRes.Message;
+            return;
+        }
+        _client = cRes.Value!;
+        _visits = (await Intakes.ListVisitsAsync(Id)).Value ?? new();
+
+        var iRes = !string.IsNullOrWhiteSpace(IntakeId) ? await Intakes.GetVisitAsync(IntakeId) : await Intakes.GetAsync(Id);
+        if (!iRes.Success)
+        {
+            _loadError = iRes.Message;
+            return;
+        }
+        _intake = iRes.Value!;
+        EnsureFormRowsInitialized(_intake);
+
+        Breadcrumbs.SetForRole(UserRole.FocalPerson,
+            new BreadcrumbItem("Case Monitoring", "/focal/cases"),
+            new BreadcrumbItem(_client.DisplayName, $"/focal/cases/{Id}"),
+            new BreadcrumbItem("New Intake", null));
+    }
+
+    private void EnsureFormRowsInitialized(IntakeForm f)
+    {
+        if (string.IsNullOrWhiteSpace(f.EncodedByName))
+            f.EncodedByName = Session.CurrentUser?.Name ?? "";
+        if (f.SixMonthIncomes.Count == 0)
+            f.SixMonthIncomes = IntakeCalculations.DefaultSixMonthIncomes();
+        if (f.Information.HasPreviousDswdAssistance == true && f.PreviousAidEntries.Count == 0)
+            f.PreviousAidEntries.Add(new PreviousAidEntry());
+        if (string.IsNullOrWhiteSpace(f.Consent.InterviewerName))
+            f.Consent.InterviewerName = f.Plan.Interviewer;
+
+        IntakeService.ApplyCalculatedFields(f);
+
+        _editingClientInfo = false;
+        _editingBeneficiaryInfo = false;
+        _autoPrintedName = IntakeService.ConfirmedSignerPrintedName(f.Information);
+        if (string.IsNullOrWhiteSpace(f.Consent.PrintedName))
+            f.Consent.PrintedName = _autoPrintedName;
+
+        if (!f.Beneficiary.SameAsClient)
+        {
+            if (!string.IsNullOrWhiteSpace(f.Beneficiary.FirstName))
+                _registeredBeneficiarySnapshot = CloneBeneficiary(f.Beneficiary);
+            else if (_client is not null)
+                _registeredBeneficiarySnapshot = BuildBeneficiaryFromClientDetail(_client);
+            _registeredRepresentativeSnapshot = CloneInformation(f.Information);
+        }
+        else if (_client is not null)
+        {
+            _registeredBeneficiarySnapshot = BuildBeneficiaryFromClientDetail(_client);
+            _registeredRepresentativeSnapshot = null;
+        }
+        _savedIntakeSnapshot = CaptureIntakeSnapshot(f);
+    }
+
+    private async Task SelectHubActionAsync(string action)
+    {
+        _hubAction = action;
+        _errors.Clear();
+        if (action == "drafts")
+        {
+            var res = await Intakes.ListDraftsAsync();
+            _drafts = res.Success ? res.Value! : new();
+            _draftPage = 1;
+        }
+        else if (action == "returning")
+        {
+            await SearchReturningAsync();
+        }
+    }
+
+    private void OnDraftPageChanged(int page) => _draftPage = page;
+    private void OnReturningPageChanged(int page) => _returningPage = page;
+
+    private async Task OnSearchKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await SearchReturningAsync();
+    }
+
+    private async Task ClearReturningSearchAsync()
+    {
+        _searchTerm = "";
+        _searchDob = null;
+        await SearchReturningAsync();
+    }
+
+    private void GoStep(int step)
+    {
+        _step = Math.Clamp(step, 0, 5);
+        _errors.Clear();
+        if (_step == 5) SyncConsentPrintedName();
+    }
+
+    private async Task SearchReturningAsync()
+    {
+        _hubBusy = true;
+        _errors.Clear();
+        try
+        {
+            var res = await Intakes.SearchReturningClientsAsync(_searchTerm, _searchDob);
+            if (!res.Success) _errors = res.Errors;
+            else
+            {
+                _searchResults = res.Value!;
+                _returningPage = 1;
+            }
+        }
+        finally
+        {
+            _hubBusy = false;
+        }
+    }
+
+    private async Task StartReturningVisitAsync(string clientId)
+    {
+        if (_hubBusy) return;
+        _hubBusy = true;
+        _errors.Clear();
+        _successMessage = null;
+        try
+        {
+            var res = await Intakes.StartNewVisitForReturningClientAsync(clientId);
+            if (!res.Success)
+            {
+                _errors = res.Errors;
+                return;
+            }
+            _step = 0;
+            Nav.NavigateTo($"/focal/cases/{clientId}/intake/{res.Value!.Id}");
+        }
+        finally
+        {
+            _hubBusy = false;
+        }
+    }
+
+    private async Task OpenResumeModalAsync()
+    {
+        var res = await Intakes.ListDraftsAsync();
+        _drafts = res.Success ? res.Value! : new();
+        _draftPage = 1;
+        _resumeModalOpen = true;
+    }
+
+    private void ResumeDraft(IntakeVisitSummary draft)
+    {
+        _resumeModalOpen = false;
+        _step = 0;
+        Nav.NavigateTo($"/focal/cases/{draft.ClientId}/intake/{draft.Id}");
+    }
+
+    private void OpenVisitRecord(IntakeVisitSummary visit)
+    {
+        _visitsModalOpen = false;
+        _step = 0;
+        Nav.NavigateTo($"/focal/cases/{visit.ClientId}/intake/{visit.Id}");
+    }
+
+    private async Task SaveVisitAsync(bool submitForReview)
+    {
+        if (_intake is null || _busy) return;
+        _busy = true;
+        _errors.Clear();
+        _successMessage = null;
+
+        try
+        {
+            // Keep legacy Plan.Interviewer aligned with Consent.InterviewerName
+            _intake.Plan.Interviewer = _intake.Consent.InterviewerName;
+            var res = await Intakes.SaveVisitAsync(_intake, submitForReview);
+            if (!res.Success)
+            {
+                _errors = res.Errors;
+                return;
+            }
+            _intake = res.Value!;
+            var cRefresh = await Clients.GetAsync(_intake.ClientId);
+            if (cRefresh.Success) _client = cRefresh.Value!;
+            EnsureFormRowsInitialized(_intake);
+            _visits = (await Intakes.ListVisitsAsync(_intake.ClientId)).Value ?? new();
+
+            _successMessage = submitForReview
+                ? $"Intake {_intake.IntakeCode} submitted for review. No approval or disbursement is created automatically."
+                : $"Intake draft {_intake.IntakeCode} saved.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // ---------- Date & Age Calculation Handlers ----------
+
+    private void OnVisitDateChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        _intake.Visit.VisitDate = DateTime.TryParse(e.Value?.ToString(), out var d) ? d : null;
+        IntakeService.ApplyCalculatedFields(_intake);
+    }
+
+    private void OnVisitTimeChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        _intake.Visit.VisitTime = e.Value?.ToString() ?? "";
+    }
+
+    private void OnInfoDobChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        _intake.Information.DateOfBirth = DateTime.TryParse(e.Value?.ToString(), out var d) ? d : null;
+        IntakeService.ApplyCalculatedFields(_intake);
+    }
+
+    private void OnInfoBirthdateUnknownChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        _intake.Information.BirthdateUnknown = e.Value is bool b && b;
+        if (_intake.Information.BirthdateUnknown)
+        {
+            _intake.Information.ReportedAge ??= _intake.Information.Age;
+            _intake.Information.DateOfBirth = null;
+        }
+        else
+        {
+            _intake.Information.ReportedAge = null;
+        }
+        IntakeService.ApplyCalculatedFields(_intake);
+    }
+
+    private void OnBenDobChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        _intake.Beneficiary.DateOfBirth = DateTime.TryParse(e.Value?.ToString(), out var d) ? d : null;
+        IntakeService.ApplyCalculatedFields(_intake);
+    }
+
+    private void OnBenBirthdateUnknownChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        _intake.Beneficiary.BirthdateUnknown = e.Value is bool b && b;
+        if (_intake.Beneficiary.BirthdateUnknown)
+        {
+            _intake.Beneficiary.ReportedAge ??= _intake.Beneficiary.Age;
+            _intake.Beneficiary.DateOfBirth = null;
+        }
+        else
+        {
+            _intake.Beneficiary.ReportedAge = null;
+        }
+        IntakeService.ApplyCalculatedFields(_intake);
+    }
+
+    private void CopyRepAddressToBeneficiary()
+    {
+        if (_intake is null) return;
+        _intake.Beneficiary.CompleteAddress = _intake.Information.CompleteAddress;
+        _intake.Beneficiary.HouseNumberStreet = _intake.Information.HouseNumberStreet;
+        _intake.Beneficiary.Barangay = _intake.Information.Barangay;
+        _intake.Beneficiary.CityMunicipality = _intake.Information.CityMunicipality;
+        _intake.Beneficiary.ProvinceDistrict = _intake.Information.ProvinceDistrict;
+        _intake.Beneficiary.Region = _intake.Information.Region;
+    }
+
+    private void ToggleEditClientInfo()
+    {
+        _editingClientInfo = !_editingClientInfo;
+        SyncConsentPrintedName();
+    }
+
+    private void OnInfoNameEdited(Action apply)
+    {
+        if (_intake is null) return;
+        apply();
+        SyncConsentPrintedName();
+    }
+
+    private void SyncConsentPrintedName()
+    {
+        if (_intake is null || _intake.Status != IntakeWorkflowStatus.Draft) return;
+        var nextAuto = IntakeService.ConfirmedSignerPrintedName(_intake.Information);
+        if (string.IsNullOrWhiteSpace(_intake.Consent.PrintedName)
+            || string.Equals(_intake.Consent.PrintedName, _autoPrintedName, StringComparison.OrdinalIgnoreCase))
+        {
+            _intake.Consent.PrintedName = nextAuto;
+        }
+        _autoPrintedName = nextAuto;
+    }
+
+    private void SwitchClientToRepresentativeFlow()
+    {
+        if (_intake is null) return;
+        _registeredBeneficiarySnapshot = _client is not null
+            ? BuildBeneficiaryFromClientDetail(_client, _intake.Beneficiary.RelationshipToRepresentative)
+            : CloneBeneficiary(_intake.Beneficiary);
+        RestoreBeneficiaryFromSnapshot(_intake);
+        _intake.Beneficiary.SameAsClient = false;
+        if (string.Equals(_intake.Beneficiary.RelationshipToRepresentative, "Self", StringComparison.OrdinalIgnoreCase))
+            _intake.Beneficiary.RelationshipToRepresentative = "";
+
+        ClearRepresentativeFields(_intake.Information);
+        _registeredRepresentativeSnapshot = null;
+        _editingClientInfo = true;
+        _editingBeneficiaryInfo = false;
+        SyncConsentPrintedName();
+    }
+
+    private void SwitchToDifferentRepresentative()
+    {
+        if (_intake is null) return;
+        ClearRepresentativeFields(_intake.Information);
+        _intake.Beneficiary.RelationshipToRepresentative = "";
+        _editingClientInfo = true;
+        SyncConsentPrintedName();
+    }
+
+    private static void ClearRepresentativeFields(InformationSheet info)
+    {
+        info.LastName = "";
+        info.FirstName = "";
+        info.MiddleName = "";
+        info.Extension = "";
+        info.Sex = "";
+        info.DateOfBirth = null;
+        info.BirthdateUnknown = false;
+        info.ReportedAge = null;
+        info.Age = null;
+        info.CivilStatus = "";
+        info.Occupation = "";
+        info.MonthlyIncome = null;
+        info.MobileNumber = "";
+        info.CompleteAddress = "";
+        info.HouseNumberStreet = "";
+        info.Barangay = "";
+        info.CityMunicipality = "";
+        info.ProvinceDistrict = "";
+        info.Region = "";
+    }
+
+    private static BeneficiaryInfo CloneBeneficiary(BeneficiaryInfo src) => new()
+    {
+        SameAsClient = src.SameAsClient,
+        LastName = src.LastName,
+        FirstName = src.FirstName,
+        MiddleName = src.MiddleName,
+        Extension = src.Extension,
+        Sex = src.Sex,
+        Age = src.Age,
+        BirthdateUnknown = src.BirthdateUnknown,
+        ReportedAge = src.ReportedAge,
+        DateOfBirth = src.DateOfBirth,
+        CivilStatus = src.CivilStatus,
+        Occupation = src.Occupation,
+        MonthlyIncome = src.MonthlyIncome,
+        CompleteAddress = src.CompleteAddress,
+        HouseNumberStreet = src.HouseNumberStreet,
+        Barangay = src.Barangay,
+        CityMunicipality = src.CityMunicipality,
+        ProvinceDistrict = src.ProvinceDistrict,
+        Region = src.Region,
+        MobileNumber = src.MobileNumber,
+        RelationshipToRepresentative = src.RelationshipToRepresentative
+    };
+
+    private static BeneficiaryInfo BuildBeneficiaryFromClientDetail(ClientDetail c, string? existingRelationship = null) => new()
+    {
+        FirstName = c.FirstName,
+        MiddleName = c.MiddleName,
+        LastName = c.LastName,
+        Extension = c.Extension,
+        DateOfBirth = c.DateOfBirth,
+        BirthdateUnknown = c.BirthdateUnknown,
+        ReportedAge = c.BirthdateUnknown ? c.Age : null,
+        Age = c.Age,
+        Sex = c.Sex,
+        CivilStatus = c.CivilStatus,
+        CompleteAddress = c.Address ?? "",
+        HouseNumberStreet = c.HouseNumberStreet,
+        Barangay = c.Barangay,
+        CityMunicipality = c.CityMunicipality,
+        ProvinceDistrict = c.ProvinceDistrict,
+        Region = c.Region,
+        MobileNumber = c.ContactNumber ?? "",
+        RelationshipToRepresentative = string.Equals(existingRelationship, "Self", StringComparison.OrdinalIgnoreCase) ? "" : (existingRelationship ?? "")
+    };
+
+    private static InformationSheet CloneInformation(InformationSheet src) => new()
+    {
+        Pcn = src.Pcn,
+        LastName = src.LastName,
+        FirstName = src.FirstName,
+        MiddleName = src.MiddleName,
+        Extension = src.Extension,
+        Sex = src.Sex,
+        Age = src.Age,
+        BirthdateUnknown = src.BirthdateUnknown,
+        ReportedAge = src.ReportedAge,
+        DateOfBirth = src.DateOfBirth,
+        CivilStatus = src.CivilStatus,
+        Occupation = src.Occupation,
+        MonthlyIncome = src.MonthlyIncome,
+        CompleteAddress = src.CompleteAddress,
+        HouseNumberStreet = src.HouseNumberStreet,
+        Barangay = src.Barangay,
+        CityMunicipality = src.CityMunicipality,
+        ProvinceDistrict = src.ProvinceDistrict,
+        Region = src.Region,
+        MobileNumber = src.MobileNumber,
+        HasPreviousDswdAssistance = src.HasPreviousDswdAssistance,
+        PreviousDswdAssistance = src.PreviousDswdAssistance,
+        PreviousAssistanceCount = src.PreviousAssistanceCount
+    };
+
+    private static void CopyPersonToInformation(InformationSheet dst, BeneficiaryInfo? benSnap, ClientDetail? client)
+    {
+        if (client is not null)
+        {
+            dst.FirstName = client.FirstName;
+            dst.MiddleName = client.MiddleName;
+            dst.LastName = client.LastName;
+            dst.Extension = client.Extension;
+            dst.DateOfBirth = client.DateOfBirth;
+            dst.BirthdateUnknown = client.BirthdateUnknown;
+            dst.ReportedAge = client.BirthdateUnknown ? client.Age : null;
+            dst.Age = client.Age;
+            dst.Sex = client.Sex;
+            dst.CivilStatus = client.CivilStatus;
+            dst.CompleteAddress = client.Address ?? "";
+            dst.HouseNumberStreet = client.HouseNumberStreet;
+            dst.Barangay = client.Barangay;
+            dst.CityMunicipality = client.CityMunicipality;
+            dst.ProvinceDistrict = client.ProvinceDistrict;
+            dst.Region = client.Region;
+            dst.MobileNumber = client.ContactNumber ?? "";
+        }
+        else if (benSnap is not null)
+        {
+            dst.FirstName = benSnap.FirstName;
+            dst.MiddleName = benSnap.MiddleName;
+            dst.LastName = benSnap.LastName;
+            dst.Extension = benSnap.Extension;
+            dst.DateOfBirth = benSnap.DateOfBirth;
+            dst.BirthdateUnknown = benSnap.BirthdateUnknown;
+            dst.ReportedAge = benSnap.ReportedAge;
+            dst.Age = benSnap.Age;
+            dst.Sex = benSnap.Sex;
+            dst.CivilStatus = benSnap.CivilStatus;
+            dst.CompleteAddress = benSnap.CompleteAddress;
+            dst.HouseNumberStreet = benSnap.HouseNumberStreet;
+            dst.Barangay = benSnap.Barangay;
+            dst.CityMunicipality = benSnap.CityMunicipality;
+            dst.ProvinceDistrict = benSnap.ProvinceDistrict;
+            dst.Region = benSnap.Region;
+            dst.MobileNumber = benSnap.MobileNumber;
+        }
+        if (benSnap is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(benSnap.Occupation)) dst.Occupation = benSnap.Occupation;
+            if (benSnap.MonthlyIncome is not null) dst.MonthlyIncome = benSnap.MonthlyIncome;
+        }
+    }
+
+    private void OnInfoCompleteAddressChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        var val = e.Value?.ToString()?.Trim() ?? "";
+        _intake.Information.CompleteAddress = val;
+        var parsed = AddressHelper.Parse(val);
+        _intake.Information.HouseNumberStreet = parsed.Street;
+        _intake.Information.Barangay = parsed.Barangay;
+        _intake.Information.CityMunicipality = parsed.City;
+        _intake.Information.ProvinceDistrict = parsed.Province;
+        _intake.Information.Region = parsed.Region;
+    }
+
+    private void OnInfoAddressPartChanged(Action assignPart)
+    {
+        if (_intake is null) return;
+        assignPart();
+        _intake.Information.CompleteAddress = AddressHelper.Compose(
+            _intake.Information.HouseNumberStreet,
+            _intake.Information.Barangay,
+            _intake.Information.CityMunicipality,
+            _intake.Information.ProvinceDistrict,
+            _intake.Information.Region);
+    }
+
+    private void OnBenCompleteAddressChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        var val = e.Value?.ToString()?.Trim() ?? "";
+        _intake.Beneficiary.CompleteAddress = val;
+        var parsed = AddressHelper.Parse(val);
+        _intake.Beneficiary.HouseNumberStreet = parsed.Street;
+        _intake.Beneficiary.Barangay = parsed.Barangay;
+        _intake.Beneficiary.CityMunicipality = parsed.City;
+        _intake.Beneficiary.ProvinceDistrict = parsed.Province;
+        _intake.Beneficiary.Region = parsed.Region;
+    }
+
+    private void OnBenAddressPartChanged(Action assignPart)
+    {
+        if (_intake is null) return;
+        assignPart();
+        _intake.Beneficiary.CompleteAddress = AddressHelper.Compose(
+            _intake.Beneficiary.HouseNumberStreet,
+            _intake.Beneficiary.Barangay,
+            _intake.Beneficiary.CityMunicipality,
+            _intake.Beneficiary.ProvinceDistrict,
+            _intake.Beneficiary.Region);
+    }
+
+    private Task OnHasSeparateBeneficiaryChanged(ChangeEventArgs e)
+    {
+        var hasSeparate = e.Value is bool b && b;
+        OnSameAsClientSelected(!hasSeparate);
+        return Task.CompletedTask;
+    }
+
+    private void RestoreBeneficiaryFromSnapshot(IntakeForm f)
+    {
+        if (_registeredBeneficiarySnapshot is not { } snap) return;
+        f.Beneficiary = CloneBeneficiary(snap);
+        f.Beneficiary.SameAsClient = false;
+    }
+
+    private static bool HasMissingOrBlankIntakeInfo(InformationSheet i)
+    {
+        var ageOk = i.BirthdateUnknown
+            ? (i.ReportedAge ?? i.Age) is >= 0 and <= 120
+            : (i.DateOfBirth is not null || i.Age is >= 0 and <= 120);
+
+        return string.IsNullOrWhiteSpace(i.FirstName)
+            || string.IsNullOrWhiteSpace(i.LastName)
+            || string.IsNullOrWhiteSpace(i.MobileNumber)
+            || string.IsNullOrWhiteSpace(i.Sex)
+            || string.IsNullOrWhiteSpace(i.CivilStatus)
+            || !ageOk
+            || (string.IsNullOrWhiteSpace(i.CompleteAddress) && (string.IsNullOrWhiteSpace(i.Barangay) || string.IsNullOrWhiteSpace(i.CityMunicipality)))
+            || string.IsNullOrWhiteSpace(i.Occupation)
+            || i.MonthlyIncome is null;
+    }
+
+    private static bool HasMissingBeneficiaryFields(BeneficiaryInfo b)
+    {
+        var ageOk = b.BirthdateUnknown
+            ? (b.ReportedAge ?? b.Age) is >= 0 and <= 120
+            : (b.DateOfBirth is not null || b.Age is >= 0 and <= 120);
+
+        return string.IsNullOrWhiteSpace(b.RelationshipToRepresentative)
+            || string.IsNullOrWhiteSpace(b.FirstName)
+            || string.IsNullOrWhiteSpace(b.LastName)
+            || string.IsNullOrWhiteSpace(b.Sex)
+            || string.IsNullOrWhiteSpace(b.CivilStatus)
+            || !ageOk
+            || (string.IsNullOrWhiteSpace(b.CompleteAddress) && (string.IsNullOrWhiteSpace(b.Barangay) || string.IsNullOrWhiteSpace(b.CityMunicipality)));
+    }
+
+    private static string FormatPersonName(string f, string m, string l, string ext)
+    {
+        var full = string.Join(" ", new[] { f, m, l, ext }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        return string.IsNullOrWhiteSpace(full) ? "—" : full;
+    }
+
+    private static string DisplayOrDash(string? s) => string.IsNullOrWhiteSpace(s) ? "—" : s;
+
+    private static string DisplayAddress(string complete, string st, string brgy, string city, string prov, string reg) =>
+        !string.IsNullOrWhiteSpace(complete)
+            ? complete
+            : (string.Join(", ", new[] { st, brgy, city, prov, reg }.Where(x => !string.IsNullOrWhiteSpace(x))) is { Length: > 0 } composed ? composed : "—");
+
+    // ---------- Conditional Change Prompts (Ask Before Discarding) ----------
+
+    private void AskDiscard(string message, Action onConfirm)
+    {
+        _confirmDiscardMessage = message;
+        _pendingDiscardAction = onConfirm;
+        _confirmDiscardOpen = true;
+    }
+
+    private void ConfirmDiscard()
+    {
+        _confirmDiscardOpen = false;
+        _pendingDiscardAction?.Invoke();
+        _pendingDiscardAction = null;
+    }
+
+    private void CancelDiscard()
+    {
+        _confirmDiscardOpen = false;
+        _pendingDiscardAction = null;
+        StateHasChanged();
+    }
+
+    private void OnClientTypeChanged(string val)
+    {
+        if (_intake is null) return;
+        _intake.Visit.ClientType = val;
+        _intake.Purpose.ClientType = val;
+    }
+
+    private void OnProgramChanged(string val)
+    {
+        if (_intake is null) return;
+        if (_intake.Visit.Program == "Others" && val != "Others" && !string.IsNullOrWhiteSpace(_intake.Visit.ProgramOtherName))
+        {
+            AskDiscard($"Discard entered program name '{_intake.Visit.ProgramOtherName}'?", () =>
+            {
+                _intake.Visit.Program = val;
+                _intake.Visit.ProgramOtherName = "";
+            });
+            return;
+        }
+        _intake.Visit.Program = val;
+    }
+
+    private void OnSameAsClientSelected(bool next)
+    {
+        if (_intake is null) return;
+        if (next)
+        {
+            if (!_intake.Beneficiary.SameAsClient)
+            {
+                if (!string.IsNullOrWhiteSpace(_intake.Beneficiary.FirstName) || !string.IsNullOrWhiteSpace(_intake.Beneficiary.LastName))
+                    _registeredBeneficiarySnapshot = CloneBeneficiary(_intake.Beneficiary);
+                if (!string.IsNullOrWhiteSpace(_intake.Information.FirstName) || !string.IsNullOrWhiteSpace(_intake.Information.LastName))
+                    _registeredRepresentativeSnapshot = CloneInformation(_intake.Information);
+            }
+
+            // Never leave representative identity inside Information when client is applying for themselves:
+            // preserve representative snapshot in memory and load verified client profile cleanly.
+            if (!_intake.Beneficiary.SameAsClient)
+                CopyPersonToInformation(_intake.Information, _registeredBeneficiarySnapshot, _client);
+
+            _intake.Beneficiary.SameAsClient = true;
+            IntakeService.ApplyCalculatedFields(_intake);
+            SyncConsentPrintedName();
+        }
+        else
+        {
+            if (_intake.Beneficiary.SameAsClient)
+            {
+                // Preserve verified client identity into Beneficiary before switching applicant to representative
+                if (_registeredBeneficiarySnapshot is not null)
+                    RestoreBeneficiaryFromSnapshot(_intake);
+                else if (_client is not null)
+                    _intake.Beneficiary = BuildBeneficiaryFromClientDetail(_client);
+
+                if (_registeredRepresentativeSnapshot is not null)
+                {
+                    var rep = _registeredRepresentativeSnapshot;
+                    _intake.Information.FirstName = rep.FirstName;
+                    _intake.Information.MiddleName = rep.MiddleName;
+                    _intake.Information.LastName = rep.LastName;
+                    _intake.Information.Extension = rep.Extension;
+                    _intake.Information.Sex = rep.Sex;
+                    _intake.Information.CivilStatus = rep.CivilStatus;
+                    _intake.Information.DateOfBirth = rep.DateOfBirth;
+                    _intake.Information.BirthdateUnknown = rep.BirthdateUnknown;
+                    _intake.Information.ReportedAge = rep.ReportedAge;
+                    _intake.Information.Age = rep.Age;
+                    _intake.Information.MobileNumber = rep.MobileNumber;
+                    _intake.Information.CompleteAddress = rep.CompleteAddress;
+                    _intake.Information.HouseNumberStreet = rep.HouseNumberStreet;
+                    _intake.Information.Barangay = rep.Barangay;
+                    _intake.Information.CityMunicipality = rep.CityMunicipality;
+                    _intake.Information.ProvinceDistrict = rep.ProvinceDistrict;
+                    _intake.Information.Region = rep.Region;
+                    _intake.Information.Occupation = rep.Occupation;
+                    _intake.Information.MonthlyIncome = rep.MonthlyIncome;
+                }
+                else
+                {
+                    ClearRepresentativeFields(_intake.Information);
+                    _editingClientInfo = true;
+                }
+            }
+            _intake.Beneficiary.SameAsClient = false;
+            if (string.Equals(_intake.Beneficiary.RelationshipToRepresentative, "Self", StringComparison.OrdinalIgnoreCase))
+                _intake.Beneficiary.RelationshipToRepresentative = "";
+            IntakeService.ApplyCalculatedFields(_intake);
+            SyncConsentPrintedName();
+        }
+    }
+
+    private void OnPreviousAidToggle(bool yes)
+    {
+        if (_intake is null) return;
+        var hasRows = _intake.PreviousAidEntries.Any(a => !string.IsNullOrWhiteSpace(a.Description) || a.DateReceived is not null);
+        if (!yes && hasRows)
+        {
+            AskDiscard("Switching to 'No' will clear the entered previous DSWD assistance rows. Continue?", () =>
+            {
+                _intake.Information.HasPreviousDswdAssistance = false;
+                _intake.Information.PreviousDswdAssistance = false;
+                _intake.PreviousAidEntries.Clear();
+            });
+            return;
+        }
+        _intake.Information.HasPreviousDswdAssistance = yes;
+        _intake.Information.PreviousDswdAssistance = yes;
+        if (yes && _intake.PreviousAidEntries.Count == 0)
+            _intake.PreviousAidEntries.Add(new PreviousAidEntry());
+    }
+
+    private void OnMedicalCaseChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        var next = e.Value is bool b && b;
+        if (!next && !string.IsNullOrWhiteSpace(_intake.Purpose.Diagnosis))
+        {
+            AskDiscard("Clear entered medical diagnosis?", () =>
+            {
+                _intake.Purpose.IsMedicalCase = false;
+                _intake.Purpose.Diagnosis = "";
+            });
+            return;
+        }
+        _intake.Purpose.IsMedicalCase = next;
+    }
+
+    private void OnFuneralCaseChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        var next = e.Value is bool b && b;
+        if (!next && !string.IsNullOrWhiteSpace(_intake.Purpose.CauseOfDeath))
+        {
+            AskDiscard("Clear entered cause of death?", () =>
+            {
+                _intake.Purpose.IsFuneralCase = false;
+                _intake.Purpose.CauseOfDeath = "";
+            });
+            return;
+        }
+        _intake.Purpose.IsFuneralCase = next;
+    }
+
+    private void OnInsuranceNo()
+    {
+        if (_intake is null) return;
+        if (_intake.Income.InsuranceAmount is not null || !string.IsNullOrWhiteSpace(_intake.Income.InsuranceDetails))
+        {
+            AskDiscard("Clear entered insurance coverage details?", () =>
+            {
+                _intake.Income.HasInsurance = false;
+                _intake.Income.InsuranceAmount = null;
+                _intake.Income.InsuranceDetails = "";
+            });
+            return;
+        }
+        _intake.Income.HasInsurance = false;
+    }
+
+    private void OnSavingsNo()
+    {
+        if (_intake is null) return;
+        if (_intake.Income.SavingsAmount is not null)
+        {
+            AskDiscard("Clear entered savings amount?", () =>
+            {
+                _intake.Income.HasSavings = false;
+                _intake.Income.SavingsAmount = null;
+            });
+            return;
+        }
+        _intake.Income.HasSavings = false;
+    }
+
+    private void OnEmergencyNo()
+    {
+        if (_intake is null) return;
+        if (_intake.Budget.EmergencyFundAmount is not null)
+        {
+            AskDiscard("Clear entered emergency fund amount?", () =>
+            {
+                _intake.Budget.HasEmergencyFund = false;
+                _intake.Budget.EmergencyFundAmount = null;
+            });
+            return;
+        }
+        _intake.Budget.HasEmergencyFund = false;
+    }
+
+    private void OnCrisisToggle(bool yes)
+    {
+        if (_intake is null) return;
+        var hasCrisis = _intake.Crisis.Hospitalization || _intake.Crisis.Death || _intake.Crisis.CatastrophicIllness
+            || _intake.Crisis.Disablement || _intake.Crisis.LossOfLivelihood || _intake.Crisis.CrisisOther
+            || !string.IsNullOrWhiteSpace(_intake.Crisis.OtherDetails);
+        if (!yes && hasCrisis)
+        {
+            AskDiscard("Switching Recent Crisis to 'No' will clear the selected crisis items. Continue?", () =>
+            {
+                _intake.Crisis.HadRecentCrisis = false;
+                _intake.Crisis.Hospitalization = false;
+                _intake.Crisis.Death = false;
+                _intake.Crisis.CatastrophicIllness = false;
+                _intake.Crisis.Disablement = false;
+                _intake.Crisis.LossOfLivelihood = false;
+                _intake.Crisis.CrisisOther = false;
+                _intake.Crisis.OtherDetails = "";
+            });
+            return;
+        }
+        _intake.Crisis.HadRecentCrisis = yes;
+    }
+
+    private void OnExternalChoice(Action<bool> setter, ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        var next = e.Value is bool b && b;
+        setter(next);
+        if (next) _intake.External.NotApplicable = false;
+    }
+
+    private void OnExternalNotApplicableChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        var next = e.Value is bool b && b;
+        var anyOther = _intake.External.PhilHealth || _intake.External.HealthCard || _intake.External.GuaranteeLetter
+            || _intake.External.MedicalSocialService || _intake.External.SeniorCitizenBenefits
+            || _intake.External.PwdBenefits || _intake.External.ExternalOther
+            || !string.IsNullOrWhiteSpace(_intake.External.Other);
+
+        if (next && anyOther)
+        {
+            AskDiscard("'Not applicable' is exclusive and will clear other selected external resources. Continue?", () =>
+            {
+                _intake.External.NotApplicable = true;
+                _intake.External.PhilHealth = false;
+                _intake.External.HealthCard = false;
+                _intake.External.GuaranteeLetter = false;
+                _intake.External.MedicalSocialService = false;
+                _intake.External.SeniorCitizenBenefits = false;
+                _intake.External.PwdBenefits = false;
+                _intake.External.ExternalOther = false;
+                _intake.External.Other = "";
+            });
+            return;
+        }
+        _intake.External.NotApplicable = next;
+    }
+
+    private void OnSelfHelp1Toggle(bool yes)
+    {
+        if (_intake is null) return;
+        if (!yes && !string.IsNullOrWhiteSpace(_intake.SelfHelp.EmploymentDetails))
+        {
+            AskDiscard("Switching to 'No' will clear the entered work/income effort details. Continue?", () =>
+            {
+                _intake.SelfHelp.SoughtWorkOrExtraIncome = false;
+                _intake.SelfHelp.EmploymentDetails = "";
+            });
+            return;
+        }
+        _intake.SelfHelp.SoughtWorkOrExtraIncome = yes;
+    }
+
+    private void OnSelfHelp2Toggle(bool yes)
+    {
+        if (_intake is null) return;
+        if (!yes && !string.IsNullOrWhiteSpace(_intake.SelfHelp.OrganizationalDetails))
+        {
+            AskDiscard("Switching to 'No' will clear the entered organization contact details. Continue?", () =>
+            {
+                _intake.SelfHelp.ContactedRelevantOrg = false;
+                _intake.SelfHelp.OrganizationalDetails = "";
+            });
+            return;
+        }
+        _intake.SelfHelp.ContactedRelevantOrg = yes;
+    }
+
+    private void OnVulnerableMemberToggle(bool yes)
+    {
+        if (_intake is null) return;
+        var anyVuln = _intake.Risks.ElderlyHouseholdMembers || _intake.Risks.ChildInNeed
+            || _intake.Risks.PersonWithDisability || _intake.Risks.PregnantMember;
+        if (!yes && anyVuln)
+        {
+            AskDiscard("Switching to 'No' will clear the selected vulnerable household member categories. Continue?", () =>
+            {
+                _intake.Risks.HasVulnerableMember = false;
+                _intake.Risks.ElderlyHouseholdMembers = false;
+                _intake.Risks.ChildInNeed = false;
+                _intake.Risks.PersonWithDisability = false;
+                _intake.Risks.PregnantMember = false;
+            });
+            return;
+        }
+        _intake.Risks.HasVulnerableMember = yes;
+    }
+
+    private void OnTargetSectorChanged(string code, bool add)
+    {
+        if (_intake is null) return;
+        if (!add && code == "PWD" && _intake.SectorClass.DisabilityTypes.Count > 0 && !_intake.SectorClass.ShowDisabilityTypes)
+        {
+            AskDiscard("Unchecking PWD will clear the selected disability types. Continue?", () =>
+            {
+                _intake.SectorClass.TargetSectors.Remove("PWD");
+                _intake.SectorClass.DisabilityTypes.Clear();
+            });
+            return;
+        }
+        ToggleList(_intake.SectorClass.TargetSectors, code, add);
+    }
+
+    private void OnSubcategoryChanged(string sub, bool add)
+    {
+        if (_intake is null) return;
+        if (!add && sub == "Below Minimum Wage Earner" && _intake.SectorClass.BelowMinimumMonthlyIncome is not null)
+        {
+            AskDiscard("Clear entered approximate monthly income for Below Minimum Wage Earner?", () =>
+            {
+                _intake.SectorClass.Subcategories.Remove(sub);
+                _intake.SectorClass.BelowMinimumMonthlyIncome = null;
+            });
+            return;
+        }
+        if (!add && sub == "Others" && !string.IsNullOrWhiteSpace(_intake.SectorClass.Other))
+        {
+            AskDiscard("Clear entered Subcategory 'Others' description?", () =>
+            {
+                _intake.SectorClass.Subcategories.Remove(sub);
+                _intake.SectorClass.Other = "";
+            });
+            return;
+        }
+        ToggleList(_intake.SectorClass.Subcategories, sub, add);
+    }
+
+    private void OnShowDisabilityToggle(bool show)
+    {
+        if (_intake is null) return;
+        if (!show && _intake.SectorClass.DisabilityTypes.Count > 0)
+        {
+            AskDiscard("Hiding disability types will clear selected disability options. Continue?", () =>
+            {
+                _intake.SectorClass.ShowDisabilityTypes = false;
+                _intake.SectorClass.DisabilityTypes.Clear();
+            });
+            return;
+        }
+        _intake.SectorClass.ShowDisabilityTypes = show;
+    }
+
+    private void OnSixMonthToggle(SixMonthIncomeEntry item, bool selected)
+    {
+        if (!selected && (item.Amount is not null || !string.IsNullOrWhiteSpace(item.OtherDescription)))
+        {
+            AskDiscard($"Deselecting '{item.Category}' will clear its entered amount and exclude it from the 6-month total. Continue?", () =>
+            {
+                item.IsSelected = false;
+                item.Amount = null;
+                item.OtherDescription = "";
+            });
+            return;
+        }
+        item.IsSelected = selected;
+    }
+
+    private void OnOtherFoodItemsChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        var next = e.Value is bool b && b;
+        if (!next && !string.IsNullOrWhiteSpace(_intake.Plan.OtherFoodAssistance))
+        {
+            AskDiscard("Clear specified 'Other Food Items' details?", () =>
+            {
+                _intake.Plan.OtherFoodItems = false;
+                _intake.Plan.OtherFoodAssistance = "";
+            });
+            return;
+        }
+        _intake.Plan.OtherFoodItems = next;
+    }
+
+    private void OnReferralChanged(ChangeEventArgs e)
+    {
+        if (_intake is null) return;
+        var next = e.Value is bool b && b;
+        if (!next && (!string.IsNullOrWhiteSpace(_intake.Plan.ReferredToOffice) || !string.IsNullOrWhiteSpace(_intake.Plan.ReferralNotes)))
+        {
+            AskDiscard("Unchecking Referral will clear the receiving office and referral details. Continue?", () =>
+            {
+                _intake.Plan.OnwardReferral = false;
+                _intake.Plan.ReferredToOffice = "";
+                _intake.Plan.ReferralNotes = "";
+            });
+            return;
+        }
+        _intake.Plan.OnwardReferral = next;
+    }
+
+    // ---------- Repeatable List Helpers ----------
+
+    private void AddPreviousAidRow() => _intake?.PreviousAidEntries.Add(new PreviousAidEntry { SortOrder = _intake.PreviousAidEntries.Count });
+    private void AddFamilyRow() => _intake?.FamilyMembers.Add(new FamilyMember { SortOrder = _intake.FamilyMembers.Count });
+    private void AddAssistanceRow() => _intake?.AssistanceEntries.Add(new AssistanceEntry
+    {
+        SortOrder = _intake.AssistanceEntries.Count,
+        FundSource = "",
+        FundSourceIsOther = false
+    });
+
+    private string GetFundSourceDropdownValue(AssistanceEntry a)
+    {
+        if (Intakes.Config.TryMatchConfiguredFundSource(a.FundSource) is { } matched)
+            return matched;
+        if (a.FundSourceIsOther || !string.IsNullOrWhiteSpace(a.FundSource))
+            return IntakeLists.FundSourceOtherValue;
+        return "";
+    }
+
+    private void OnFundSourceSelectionChanged(AssistanceEntry a, ChangeEventArgs e)
+    {
+        var chosen = e.Value?.ToString() ?? "";
+        if (string.IsNullOrWhiteSpace(chosen))
+        {
+            a.FundSourceIsOther = false;
+            a.FundSource = "";
+        }
+        else if (string.Equals(chosen, IntakeLists.FundSourceOtherValue, StringComparison.Ordinal))
+        {
+            if (Intakes.Config.IsConfiguredFundSource(a.FundSource)
+                || IntakeOfficeConfig.IsReservedOtherFundSourceText(a.FundSource))
+            {
+                a.FundSource = "";
+            }
+            a.FundSourceIsOther = true;
+        }
+        else
+        {
+            a.FundSourceIsOther = false;
+            a.FundSource = chosen;
+        }
+    }
+
+    private static void OnOtherFundSourceInput(AssistanceEntry a, ChangeEventArgs e)
+    {
+        a.FundSourceIsOther = true;
+        a.FundSource = e.Value?.ToString() ?? "";
+    }
+
+    private static void ToggleList(List<string> list, string value, bool add)
+    {
+        if (add && !list.Contains(value)) list.Add(value);
+        else if (!add) list.Remove(value);
+    }
+
+    private static string FormatDateInput(DateTime? d) => d?.ToString("yyyy-MM-dd") ?? "";
+    private static int? ParseInt(ChangeEventArgs e) => int.TryParse(e.Value?.ToString(), out var v) ? v : null;
+}

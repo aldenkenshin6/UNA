@@ -1,0 +1,775 @@
+@page "/admin/decision-support"
+@using UNAFinal.Core.Analytics
+@inject PredictiveAnalyticsService Analytics
+@inject BreadcrumbService Breadcrumbs
+
+<AccessGuard RequiredRole="UserRole.Administrator">
+    <PageTitle>Decision Support System — UNA</PageTitle>
+
+    <div class="una-page-header">
+        <div>
+            <h1 class="una-page-title">Decision Support System</h1>
+            <p class="una-page-subtitle">
+                Analyze predicted service demand, explore operational recommendations, and evaluate model performance to support informed planning and resource management.
+            </p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-sm @(_tab == "predictive" ? "btn-una-primary" : "btn-outline-secondary")" @onclick='() => _tab = "predictive"'>
+                Predictive Analytics
+            </button>
+            <button type="button" class="btn btn-sm @(_tab == "prescriptive" ? "btn-una-primary" : "btn-outline-secondary")" @onclick='() => _tab = "prescriptive"'>
+                Prescriptive Analytics (@(_bundle?.Recommendations.Count ?? 0))
+            </button>
+            <button type="button" class="btn btn-sm @(_tab == "performance" ? "btn-una-primary" : "btn-outline-secondary")" @onclick='() => _tab = "performance"'>
+                Model Performance (@(_bundle?.ModelRegistry.Count ?? 0))
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_banner))
+    {
+        <div class="alert @(_bannerError ? "alert-danger" : "alert-info") py-2 small" role="status">@_banner</div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="alert alert-danger" role="alert">@_error</div>
+    }
+    else if (_bundle is null)
+    {
+        <p class="text-muted">Loading decision support analytics…</p>
+    }
+    else if (_tab == "predictive")
+    {
+        var r = _bundle.Readiness;
+        var fc = _bundle.Forecast;
+
+        <div class="alert alert-warning py-2 mb-3 small" role="status">
+            <strong>Case Priority Readiness:</strong>
+            <span>@_bundle.OperationalStatus.PriorityStatusMessage</span>
+            &middot; Verified priority labels in historical records: <strong>@r.VerifiedPriorityLabelCount</strong>.
+            Predictions remain research/advisory only and never change priority, eligibility, queues, or assistance grants.
+        </div>
+
+        @if (fc is not null && (fc.IsHistoricalDataOutdated || fc.MissingGapMonthsCount > 0))
+        {
+            <div class="alert alert-info py-2 mb-3 small" role="status">
+                <strong>Historical Coverage Notice:</strong>
+                <span>@fc.OutdatedDataNotice</span>
+                @if (!string.IsNullOrWhiteSpace(fc.HistoricalCoverageRange))
+                {
+                    <span> (Series range: <strong>@fc.HistoricalCoverageRange</strong>)</span>
+                }
+            </div>
+        }
+
+        <!-- Client Demand Forecast (Linear Regression) -->
+        <div class="una-card una-card--accent mb-3">
+            <div class="una-card__header justify-content-between flex-wrap gap-2">
+                <div>
+                    <h2 class="una-card__title mb-0">Client Demand Forecast</h2>
+                    <div class="small text-muted">Linear Regression monthly volume projection compared with observed history and historical baseline.</div>
+                </div>
+                <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <label for="ds-fc-metric" class="visually-hidden">Forecast Metric</label>
+                    <select id="ds-fc-metric" class="form-select form-select-sm" style="width:auto;" value="@_forecastMetric" @onchange="OnForecastMetricChanged">
+                        @foreach (var m in Enum.GetValues<MonthlyDemandMetric>())
+                        {
+                            <option value="@m">@LinearRegressionForecaster.MetricLabel(m)</option>
+                        }
+                    </select>
+                    <label for="ds-fc-horizon" class="visually-hidden">Forecast Period</label>
+                    <select id="ds-fc-horizon" class="form-select form-select-sm" style="width:auto;" value="@_forecastHorizon" @onchange="OnForecastHorizonChanged">
+                        <option value="1">Next 1 Month</option>
+                        <option value="3">Next 3 Months</option>
+                        <option value="6">Next 6 Months</option>
+                    </select>
+                    <button type="button" class="btn btn-sm btn-una-primary" disabled="@_busy" @onclick="SaveForecastSnapshotAsync">
+                        Save Forecast Model
+                    </button>
+                </div>
+            </div>
+            <div class="una-card__body">
+                @if (fc is not null)
+                {
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 p-2 px-3 rounded border bg-light small mb-3">
+                        <div>
+                            <span class="badge @StatusBadgeClass(fc.ValidationStatus) me-2">@fc.ValidationStatus</span>
+                            <strong>@fc.MetricLabel</strong> &middot; Coverage: <strong>@fc.HistoricalCoverageRange</strong> (@fc.TotalHistoricalMonths completed month(s))
+                        </div>
+                        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" @onclick='() => _tab = "performance"'>
+                            View detailed Forecast Performance &rarr;
+                        </button>
+                    </div>
+
+                    <div class="alert @(fc.ForecastHorizonEnabled ? "alert-light border" : "alert-warning") py-2 small mb-3" role="status">
+                        @fc.HorizonStatusMessage
+                    </div>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-lg-8">
+                            <ChartCanvas @key="@($"fc-chart-{_forecastMetric}-{_forecastHorizon}-{fc.TotalHistoricalMonths}")"
+                                         Title="@($"{fc.MetricLabel} — Historical vs Forecast")"
+                                         Spec="@BuildForecastSpec(fc)"
+                                         EmptyMessage="Insufficient monthly history for Linear Regression forecast chart." />
+                        </div>
+                        <div class="col-lg-4">
+                            <div class="p-3 border rounded bg-light small h-100">
+                                <h3 class="h6 fw-bold mb-2" style="color:var(--una-navy);">Forecast Summary &amp; Limitations</h3>
+                                <p class="mb-2">
+                                    <strong>Historical Average Baseline:</strong> @fc.BaselineMean.ToString("0.##") / mo
+                                </p>
+                                @if (fc.Points.Any(p => p.IsForecast))
+                                {
+                                    <ul class="ps-3 mb-2">
+                                        @foreach (var fp in fc.Points.Where(p => p.IsForecast))
+                                        {
+                                            <li>
+                                                <strong>@fp.PeriodLabel:</strong> @fp.DisplayPrediction.ToString("0.##")
+                                                @if (fp.HasNegativeRawEstimate)
+                                                {
+                                                    <span class="text-danger"> (Raw: @fp.RawLinearPrediction.ToString("0.##"))</span>
+                                                }
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                                else
+                                {
+                                    <p class="text-muted mb-2">No future forecast months emitted for the selected horizon.</p>
+                                }
+                                @if (fc.Limitations.Count > 0)
+                                {
+                                    <div class="fw-semibold mb-1">Key Limitations:</div>
+                                    <ul class="text-muted ps-3 mb-0">
+                                        @foreach (var l in fc.Limitations) { <li>@l</li> }
+                                    </ul>
+                                }
+                            </div>
+                        </div>
+                    </div>
+
+                    @if (fc.Points.Any(p => p.IsForecast || p.HasNegativeRawEstimate))
+                    {
+                        <div class="una-table-wrap border rounded">
+                            <table class="una-table">
+                                <thead>
+                                    <tr>
+                                        <th>Period</th>
+                                        <th>Type</th>
+                                        <th class="text-end">Observed</th>
+                                        <th class="text-end">Baseline Avg</th>
+                                        <th class="text-end">Raw Estimate</th>
+                                        <th class="text-end">Forecast Display</th>
+                                        <th>Notes</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var pt in fc.Points.Where(p => p.IsForecast || p.HasNegativeRawEstimate))
+                                    {
+                                        <tr>
+                                            <td class="fw-semibold">@pt.PeriodLabel</td>
+                                            <td><span class="badge @(pt.IsForecast ? "text-bg-primary" : "text-bg-light border")">@(pt.IsForecast ? "Forecast" : "Historical Fit")</span></td>
+                                            <td class="text-end">@(pt.ActualValue?.ToString("0.##") ?? "—")</td>
+                                            <td class="text-end">@(pt.HistoricalBaselineValue?.ToString("0.##") ?? "—")</td>
+                                            <td class="text-end">@pt.RawLinearPrediction.ToString("0.##")</td>
+                                            <td class="text-end fw-semibold">@pt.DisplayPrediction.ToString("0.##")</td>
+                                            <td class="small @(pt.HasNegativeRawEstimate ? "text-danger" : "text-muted")">@(pt.FlagReason ?? "—")</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+
+        <!-- Random Forest Classification (Readiness & Research Assistance Predictions) -->
+        <div class="una-card una-card--accent">
+            <div class="una-card__header justify-content-between flex-wrap gap-2">
+                <div>
+                    <h2 class="una-card__title mb-0">Random Forest Classification</h2>
+                    <div class="small text-muted">Research classification using sanitized intake features only (client-grouped split; no PII or leakage).</div>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-sm btn-una-primary" disabled="@_busy" @onclick="RunDemoRandomForestAsync">
+                        Train Research Demo Classifier
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick='() => _tab = "performance"'>
+                        View Classification Performance
+                    </button>
+                </div>
+            </div>
+            <div class="una-card__body">
+                <div class="row g-3">
+                    <div class="col-md-5">
+                        <div class="p-3 border rounded bg-light h-100 small">
+                            <h3 class="h6 fw-bold mb-1" style="color:var(--una-navy);">Case Priority Model Readiness</h3>
+                            <span class="badge text-bg-secondary mb-2">@ModelValidationStatuses.InsufficientData</span>
+                            <p class="mb-0">@_bundle.OperationalStatus.PriorityStatusMessage Verified human-assigned priority labels are absent from existing records.</p>
+                        </div>
+                    </div>
+                    <div class="col-md-7">
+                        <div class="p-3 border rounded bg-light h-100 small">
+                            <h3 class="h6 fw-bold mb-1" style="color:var(--una-navy);">Assistance Category Research Predictions</h3>
+                            @if (_bundle.DemoClassification is { } cls)
+                            {
+                                <div class="mb-1">
+                                    <span class="badge @StatusBadgeClass(cls.ValidationStatus) me-2">@cls.ValidationStatus</span>
+                                    <strong>@cls.ModelName</strong>
+                                </div>
+                                <div class="mb-1">
+                                    Predicted Target: <strong>@cls.TargetVariable</strong> &middot;
+                                    Test Accuracy: <strong>@cls.Accuracy.ToString("P1")</strong> (Majority Baseline: @cls.MajorityBaselineAccuracy.ToString("P1")) &middot;
+                                    Macro-F1: <strong>@cls.MacroF1.ToString("P1")</strong>
+                                </div>
+                                <div class="text-muted">Full confusion matrix and per-class precision/recall metrics are located in the <strong>Model Performance</strong> tab.</div>
+                            }
+                            else
+                            {
+                                <div class="text-muted">
+                                    No saved research classification artifact loaded yet. Click <strong>Train Research Demo Classifier</strong> to run a non-operational demonstration evaluation.
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+    else if (_tab == "prescriptive")
+    {
+        <div class="alert alert-light border py-2 mb-3 small" role="status">
+            <strong>Advisory Rule-Based Recommendations (Rule Version: @_thresholdsVersion):</strong>
+            All outputs below are advisory only for authorized personnel review. No automatic case prioritization, staff reassignment, case closure, or assistance approval occurs.
+        </div>
+
+        <div class="row g-3">
+            @foreach (var rec in _bundle.Recommendations)
+            {
+                <div class="col-lg-6">
+                    <div class="una-card una-card--accent h-100">
+                        <div class="una-card__header justify-content-between">
+                            <h2 class="una-card__title mb-0">@rec.Title</h2>
+                            <span class="badge text-bg-light border">@rec.Category</span>
+                        </div>
+                        <div class="una-card__body small">
+                            <div class="mb-2"><strong>Triggered Rule:</strong> <code>@rec.TriggeredRule</code></div>
+                            <div class="mb-2"><strong>Supporting Analytical Data:</strong> @rec.SupportingAnalyticalData</div>
+                            <div class="mb-2"><strong>Reason:</strong> @rec.Reason</div>
+                            <div class="p-2 rounded bg-light border mb-2"><strong>Suggested Action:</strong> @rec.SuggestedOperationalAction</div>
+                            <div class="text-muted d-flex justify-content-between flex-wrap gap-1">
+                                <span>Period: @rec.ApplicableReportingPeriod</span>
+                                <span>Rule: @rec.RuleVersion (@(rec.IsDemonstrationRule ? "Configurable Demo Threshold" : "Confirmed Threshold"))</span>
+                                <span>Generated: @DateDisplay.LocalDateTime(rec.GeneratedAtUtc)</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    else
+    {
+        <!-- Model Performance Tab -->
+        var r = _bundle.Readiness;
+        var fc = _bundle.Forecast;
+
+        <!-- 1. Dataset Readiness & Data Quality Assessment -->
+        <details open class="una-card una-card--accent mb-3">
+            <summary class="una-card__header" style="cursor:pointer;">
+                <div class="d-flex justify-content-between align-items-center w-100 flex-wrap gap-2">
+                    <h2 class="una-card__title mb-0">Dataset Readiness &amp; Data Quality Assessment</h2>
+                    <span class="badge text-bg-light border">Schema: @AnalyticsConstants.CurrentFeatureSchemaVersion</span>
+                </div>
+            </summary>
+            <div class="una-card__body small">
+                <div class="row g-3 mb-3">
+                    <div class="col-md-3">
+                        <div class="text-muted">Dataset Origin</div>
+                        <div class="fw-bold">@r.DatasetOrigin</div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="text-muted">Clients / Intakes / Duplicates</div>
+                        <div class="fw-bold">@r.TotalClients / @r.TotalIntakeVisits (@r.DuplicateObservationCount duplicate patterns)</div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="text-muted">Chronological Coverage</div>
+                        <div class="fw-bold">@DateDisplay.Date(r.DateCoverageStart) &ndash; @DateDisplay.Date(r.DateCoverageEnd) (@r.DistinctMonthsCount mos; @r.MissingGapMonthsCount gap)</div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="text-muted">Priority Ground-Truth Labels</div>
+                        <div class="fw-bold">@r.VerifiedPriorityLabelCount verified (@r.OperationalClassificationMessage)</div>
+                    </div>
+                </div>
+
+                <div class="row g-3 mb-2">
+                    <div class="col-md-4">
+                        <div class="p-2 border rounded bg-light h-100">
+                            <div class="fw-bold mb-1" style="color:var(--una-navy);">Missing Value Analysis</div>
+                            <div>Monthly Income Present: <strong>@r.IncomePresentCount</strong></div>
+                            <div>Verified Zero Income: <strong>@r.IncomeZeroCount</strong> (kept distinct from null)</div>
+                            <div>Missing Income: <strong>@r.IncomeMissingCount</strong></div>
+                            <div>Birthdate Known / Unknown: <strong>@r.BirthdateKnownCount / @r.BirthdateUnknownCount</strong></div>
+                        </div>
+                    </div>
+                    <div class="col-md-8">
+                        <div class="p-2 border rounded bg-light h-100">
+                            <div class="fw-bold mb-1" style="color:var(--una-navy);">Data Leakage Prevention Summary</div>
+                            <div class="mb-1"><strong>PII Excluded:</strong> @string.Join(", ", r.PiiFieldsExcluded)</div>
+                            <div class="mb-1"><strong>Post-Intake Outcomes Excluded:</strong> @string.Join(", ", r.LeakageFieldsExcluded)</div>
+                            <div><strong>Split Strategy:</strong> Grouped by client identifier for classification; strict chronological ordering (no random shuffling) for demand forecasting.</div>
+                        </div>
+                    </div>
+                </div>
+
+                <ul class="text-muted mb-0">
+                    @foreach (var lim in r.Limitations) { <li>@lim</li> }
+                </ul>
+            </div>
+        </details>
+
+        <!-- 2. Classification Performance -->
+        <details open class="una-card una-card--accent mb-3">
+            <summary class="una-card__header" style="cursor:pointer;">
+                <div class="d-flex justify-content-between align-items-center w-100 flex-wrap gap-2">
+                    <h2 class="una-card__title mb-0">Classification Performance (Random Forest vs. Majority Classifier)</h2>
+                    @if (_bundle.DemoClassification is { } clsHdr)
+                    {
+                        <span class="badge @StatusBadgeClass(clsHdr.ValidationStatus)">@clsHdr.ValidationStatus</span>
+                    }
+                </div>
+            </summary>
+            <div class="una-card__body">
+                @if (_bundle.DemoClassification is { } cls)
+                {
+                    <div class="row g-3 small mb-3">
+                        <div class="col-md-4">
+                            <div class="p-2 border rounded bg-light h-100">
+                                <div><strong>Model:</strong> @cls.ModelName</div>
+                                <div><strong>Algorithm:</strong> @cls.Algorithm</div>
+                                <div><strong>Parameters:</strong> @cls.ParametersSummary (Seed: @cls.Seed)</div>
+                                <div><strong>Client-Grouped Split:</strong> @cls.TrainingRecords train (@cls.UniqueTrainClients clients) / @cls.TestingRecords test (@cls.UniqueTestClients clients)</div>
+                                <div><strong>Zero Client Overlap:</strong> @(cls.ZeroClientOverlapBetweenTrainAndTest ? "Verified Yes" : "Overlap Warning")</div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="p-2 border rounded bg-light h-100">
+                                <div class="fw-bold mb-1" style="color:var(--una-navy);">Model vs. Majority Baseline</div>
+                                <div>Random Forest Accuracy: <strong>@cls.Accuracy.ToString("P2")</strong></div>
+                                <div>Majority Classifier (<code>@cls.MajorityBaselineClass</code>): <strong>@cls.MajorityBaselineAccuracy.ToString("P2")</strong></div>
+                                <div>Accuracy Lift: <strong>@(cls.AccuracyLiftOverBaseline >= 0 ? "+" : "")@cls.AccuracyLiftOverBaseline.ToString("P2")</strong></div>
+                                <div>Random Forest Macro-F1: <strong>@cls.MacroF1.ToString("P2")</strong> (Baseline: @cls.MajorityBaselineMacroF1.ToString("P2"))</div>
+                                <div>Weighted-F1: <strong>@cls.WeightedF1.ToString("P2")</strong></div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="p-2 border rounded bg-light h-100">
+                                <div class="fw-bold mb-1" style="color:var(--una-navy);">Group Error Comparison &amp; Notes</div>
+                                @if (cls.GroupErrors.Count > 0)
+                                {
+                                    @foreach (var ge in cls.GroupErrors)
+                                    {
+                                        <div>@ge.GroupName (@ge.SampleCount): Acc @ge.Accuracy.ToString("P1") / Err @ge.ErrorRate.ToString("P1")</div>
+                                    }
+                                }
+                                @foreach (var lim in cls.Limitations)
+                                {
+                                    <div class="text-muted mt-1">@lim</div>
+                                }
+                            </div>
+                        </div>
+                    </div>
+
+                    <h3 class="h6 fw-bold mb-2" style="color:var(--una-navy);">Per-Class Precision, Recall &amp; F1-Score</h3>
+                    <div class="una-table-wrap border rounded mb-3">
+                        <table class="una-table">
+                            <thead><tr><th>Class</th><th class="text-end">Precision</th><th class="text-end">Recall</th><th class="text-end">F1-Score</th><th class="text-end">Support</th></tr></thead>
+                            <tbody>
+                                @foreach (var cm in cls.ClassMetrics)
+                                {
+                                    <tr>
+                                        <td class="fw-semibold">@cm.ClassName</td>
+                                        <td class="text-end">@cm.Precision.ToString("P2")</td>
+                                        <td class="text-end">@cm.Recall.ToString("P2")</td>
+                                        <td class="text-end">@cm.F1Score.ToString("P2")</td>
+                                        <td class="text-end">@cm.Support</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    @if (cls.ConfusionMatrix.Classes.Count > 0)
+                    {
+                        <h3 class="h6 fw-bold mb-2" style="color:var(--una-navy);">Confusion Matrix (Rows = Actual, Columns = Predicted)</h3>
+                        <div class="una-table-wrap border rounded">
+                            <table class="una-table small">
+                                <thead>
+                                    <tr>
+                                        <th>Actual \ Pred</th>
+                                        @foreach (var c in cls.ConfusionMatrix.Classes)
+                                        {
+                                            <th class="text-end">@c</th>
+                                        }
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @for (var rowIdx = 0; rowIdx < cls.ConfusionMatrix.Classes.Count; rowIdx++)
+                                    {
+                                        <tr>
+                                            <th scope="row">@cls.ConfusionMatrix.Classes[rowIdx]</th>
+                                            @for (var colIdx = 0; colIdx < cls.ConfusionMatrix.Matrix[rowIdx].Count; colIdx++)
+                                            {
+                                                <td class="text-end @(rowIdx == colIdx ? "fw-bold" : "")">@cls.ConfusionMatrix.Matrix[rowIdx][colIdx]</td>
+                                            }
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div class="una-empty py-3">No saved Random Forest classification evaluation yet. Train the demonstration classifier in Predictive Analytics to inspect metrics.</div>
+                }
+            </div>
+        </details>
+
+        <!-- 3. Forecast Performance -->
+        <details open class="una-card una-card--accent mb-3">
+            <summary class="una-card__header" style="cursor:pointer;">
+                <div class="d-flex justify-content-between align-items-center w-100 flex-wrap gap-2">
+                    <h2 class="una-card__title mb-0">Forecast Performance (Linear Regression vs. Historical Average)</h2>
+                    @if (fc is not null)
+                    {
+                        <span class="badge @StatusBadgeClass(fc.ValidationStatus)">@fc.ValidationStatus</span>
+                    }
+                </div>
+            </summary>
+            <div class="una-card__body small">
+                @if (fc is not null)
+                {
+                    <dl class="row mb-2">
+                        <dt class="col-md-3">Metric &amp; Equation</dt>
+                        <dd class="col-md-9"><strong>@fc.MetricLabel</strong> &middot; <code>Predicted Demand = @fc.Intercept.ToString("0.####") + (@fc.Slope.ToString("0.####")) * TimePeriod</code></dd>
+                        <dt class="col-md-3">Chronological Split</dt>
+                        <dd class="col-md-9">@fc.TrainObservations training month(s) / @fc.TestObservations held-out test month(s) &middot; Coverage: @fc.HistoricalCoverageRange</dd>
+                        <dt class="col-md-3">Linear Regression Error</dt>
+                        <dd class="col-md-9">MAE: <strong>@fc.ModelMae.ToString("0.####")</strong> &middot; RMSE: <strong>@fc.ModelRmse.ToString("0.####")</strong> &middot; R&sup2;: <strong>@(fc.R2 is { } r2 ? r2.ToString("0.####") : "Undefined (zero test variance)")</strong></dd>
+                        <dt class="col-md-3">Historical Average Baseline</dt>
+                        <dd class="col-md-9">Mean: <strong>@fc.BaselineMean.ToString("0.##")</strong> &middot; Baseline MAE: <strong>@fc.BaselineMae.ToString("0.####")</strong> &middot; Baseline RMSE: <strong>@fc.BaselineRmse.ToString("0.####")</strong></dd>
+                        <dt class="col-md-3">Rolling Validation Results</dt>
+                        <dd class="col-md-9">
+                            @(fc.RollingFoldCount > 0
+                                ? $"{fc.RollingFoldCount} expanding chronological fold(s) — Linear Regression Rolling MAE: {fc.RollingModelMae:0.####} vs. Baseline Rolling MAE: {fc.RollingBaselineMae:0.####}"
+                                : "Minimum 5 completed months required for rolling expanding-window evaluation.")
+                        </dd>
+                        <dt class="col-md-3">Baseline Comparison Verdict</dt>
+                        <dd class="col-md-9">@(fc.OutperformsBaseline ? "Linear Regression achieved lower chronological test MAE than the Historical Average baseline." : "Historical Average baseline had equal or lower error on this split.")</dd>
+                    </dl>
+                    @if (fc.Limitations.Count > 0)
+                    {
+                        <ul class="text-muted mb-0">
+                            @foreach (var l in fc.Limitations) { <li>@l</li> }
+                        </ul>
+                    }
+                }
+            </div>
+        </details>
+
+        <!-- 4. External CSV Benchmarking -->
+        <details class="una-card mb-3">
+            <summary class="una-card__header" style="cursor:pointer;">
+                <h2 class="una-card__title mb-0">External CSV Benchmarking</h2>
+            </summary>
+            <div class="una-card__body">
+                <p class="small text-muted mb-2">
+                    Evaluate external CSV benchmark files (e.g., Support Ticket Priority 50K or Customer Subscription datasets) completely isolated from DSWD client tables. Results are permanently tagged <strong>Benchmark Only</strong>.
+                </p>
+                <div class="row g-2 mb-2">
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold mb-1">Dataset Title</label>
+                        <input class="form-control form-control-sm" @bind="_extTitle" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold mb-1">Target Column</label>
+                        <input class="form-control form-control-sm" @bind="_extTarget" />
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label small fw-semibold mb-1">Authorized Local CSV Path</label>
+                        <div class="input-group input-group-sm">
+                            <input class="form-control" @bind="_extPath" placeholder="C:\datasets\support_tickets_50k.csv" />
+                            <button type="button" class="btn btn-outline-primary" disabled="@_busy" @onclick="RunExternalBenchmarkAsync">Run Benchmark</button>
+                        </div>
+                    </div>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(_extStatusMsg))
+                {
+                    <div class="alert alert-light border py-2 small mb-2">@_extStatusMsg</div>
+                }
+                @if (_bundle.ExternalBenchmark is { } ext)
+                {
+                    <div class="p-2 border rounded bg-light small">
+                        <span class="badge @StatusBadgeClass(ext.ValidationStatus) me-2">@ext.ValidationStatus</span>
+                        <strong>@ext.ModelName</strong> &middot; Split: @ext.TrainingRecords / @ext.TestingRecords &middot;
+                        RF Acc: <strong>@ext.Accuracy.ToString("P2")</strong> vs Majority: <strong>@ext.MajorityBaselineAccuracy.ToString("P2")</strong>
+                    </div>
+                }
+            </div>
+        </details>
+
+        <!-- 5. Model Registry & Model Evaluation -->
+        <div class="una-card una-card--accent mb-3">
+            <div class="una-card__header">
+                <h2 class="una-card__title">Model Evaluation &amp; Artifact Registry</h2>
+            </div>
+            @if (_bundle.ModelRegistry.Count == 0)
+            {
+                <div class="p-3"><div class="una-empty">No persisted model artifacts yet. Applications load validated saved models automatically without retraining on startup.</div></div>
+            }
+            else
+            {
+                var pagedModels = PagedModels;
+                <div class="una-table-wrap">
+                    <table class="una-table">
+                        <thead>
+                            <tr>
+                                <th>Model / Version</th>
+                                <th>Algorithm &amp; Target</th>
+                                <th>Dataset Origin &amp; Split</th>
+                                <th>Baseline vs Model</th>
+                                <th>Validation Status &amp; Integrity</th>
+                                <th>Trained (PHT)</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var m in pagedModels.Items)
+                            {
+                                <tr>
+                                    <td>
+                                        <div class="fw-semibold" style="color:var(--una-navy);">@m.ModelName</div>
+                                        <div class="small text-muted">v@m.ArtifactVersion &middot; Schema: @m.FeatureSchemaVersion @(m.IsActive ? "· ACTIVE" : "")</div>
+                                    </td>
+                                    <td class="small">
+                                        <div>@m.Algorithm</div>
+                                        <div class="text-muted">Target: @m.TargetVariable</div>
+                                    </td>
+                                    <td class="small">
+                                        <div>@m.DatasetSource</div>
+                                        <div class="text-muted">Train: @m.TrainingRecordCount / Test: @m.TestingRecordCount @(m.RandomSeed is { } sd ? $"· Seed {sd}" : "")</div>
+                                    </td>
+                                    <td class="small">@m.BaselineSummary</td>
+                                    <td class="small">
+                                        <span class="badge @StatusBadgeClass(m.ValidationStatus)">@m.ValidationStatus</span>
+                                        <div class="mt-1 @(m.ArtifactIntegrityValid ? "text-success" : "text-danger")">@m.ArtifactIntegrityMessage</div>
+                                    </td>
+                                    <td class="small text-nowrap">@DateDisplay.LocalDateTime(m.TrainedAtUtc)</td>
+                                    <td>
+                                        @if (!m.IsActive && m.ArtifactIntegrityValid)
+                                        {
+                                            <button type="button" class="btn btn-sm btn-outline-primary" disabled="@_busy" @onclick="() => ActivateArtifactAsync(m.Id)">
+                                                Activate
+                                            </button>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <PaginationBar Info="pagedModels.Info"
+                               AlwaysVisible="true"
+                               AriaLabel="Saved model artifacts pagination"
+                               OnPageChanged="p => _modelPage = p" />
+            }
+        </div>
+
+        <!-- 6. Prediction History -->
+        <div class="una-card">
+            <div class="una-card__header">
+                <h2 class="una-card__title">Prediction History (Non-PII)</h2>
+            </div>
+            @if (_bundle.PredictionHistory.Count == 0)
+            {
+                <div class="p-3"><div class="una-empty">No saved forecast or classification evaluation snapshots recorded yet.</div></div>
+            }
+            else
+            {
+                var pagedPreds = PagedPredHistory;
+                <div class="una-table-wrap">
+                    <table class="una-table">
+                        <thead><tr><th>Kind</th><th>Model</th><th>Horizon / Period</th><th>Rule Version</th><th>Summary</th><th>Timestamp (PHT)</th></tr></thead>
+                        <tbody>
+                            @foreach (var p in pagedPreds.Items)
+                            {
+                                <tr>
+                                    <td class="small fw-semibold">@p.PredictionKind</td>
+                                    <td class="small">@p.ModelName (v@p.ArtifactVersion)</td>
+                                    <td class="small">@p.ForecastHorizon &middot; @p.ForecastPeriodLabel</td>
+                                    <td class="small">@p.RuleVersion</td>
+                                    <td class="small">@p.SummaryText</td>
+                                    <td class="small text-nowrap">@DateDisplay.LocalDateTime(p.PredictedAtUtc)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <PaginationBar Info="pagedPreds.Info"
+                               AlwaysVisible="true"
+                               AriaLabel="Prediction history pagination"
+                               OnPageChanged="p => _predPage = p" />
+            }
+        </div>
+    }
+</AccessGuard>
+
+@code {
+    private const int PageSize = Paging.ManagementPageSize;
+    private string _tab = "predictive";
+    private AnalyticsDashboardBundle? _bundle;
+    private string? _error;
+    private string? _banner;
+    private bool _bannerError;
+    private bool _busy;
+
+    private MonthlyDemandMetric _forecastMetric = MonthlyDemandMetric.UniqueClientsServed;
+    private int _forecastHorizon = 1;
+
+    private string _extTitle = "Support Ticket Priority Benchmark";
+    private string _extTarget = "Priority";
+    private string _extPath = "";
+    private string? _extStatusMsg;
+    private string _thresholdsVersion => Analytics.Thresholds.RuleVersion;
+
+    private int _modelPage = 1;
+    private int _predPage = 1;
+
+    private PagedResult<ModelRegistryRow> PagedModels => Paging.Page(_bundle?.ModelRegistry ?? new(), _modelPage, PageSize);
+    private PagedResult<PredictionHistoryRow> PagedPredHistory => Paging.Page(_bundle?.PredictionHistory ?? new(), _predPage, PageSize);
+
+    protected override async Task OnInitializedAsync()
+    {
+        Breadcrumbs.SetForRole(UserRole.Administrator, new BreadcrumbItem("Decision Support System", null));
+        await ReloadAllAsync();
+    }
+
+    private async Task ReloadAllAsync()
+    {
+        var bRes = await Analytics.LoadDashboardBundleAsync(_forecastMetric, _forecastHorizon);
+        if (!bRes.Success) _error = bRes.Message;
+        else _bundle = bRes.Value;
+    }
+
+    private Task OnForecastMetricChanged(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<MonthlyDemandMetric>(e.Value?.ToString(), out var m))
+            _forecastMetric = m;
+        return ReloadAllAsync();
+    }
+
+    private Task OnForecastHorizonChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var h))
+            _forecastHorizon = h;
+        return ReloadAllAsync();
+    }
+
+    private async Task SaveForecastSnapshotAsync()
+    {
+        if (_busy) return;
+        _busy = true; _banner = null;
+        try
+        {
+            var res = await Analytics.TrainAndSaveForecastModelAsync(_forecastMetric, _forecastHorizon);
+            _bannerError = !res.Success;
+            _banner = res.Success
+                ? $"Saved forecast model ({res.Value!.MetricLabel}, Status: {res.Value.ValidationStatus})."
+                : res.Message;
+            await ReloadAllAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task RunDemoRandomForestAsync()
+    {
+        if (_busy) return;
+        _busy = true; _banner = null;
+        try
+        {
+            var res = await Analytics.TrainAndEvaluateRandomForestAsync(ClassificationTarget.AssistanceCategory);
+            _bannerError = !res.Success;
+            _banner = res.Success
+                ? $"Research classification evaluated ({res.Value!.ValidationStatus}): Accuracy {res.Value.Accuracy:P1} vs Majority Baseline {res.Value.MajorityBaselineAccuracy:P1}."
+                : res.Message;
+            await ReloadAllAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task RunExternalBenchmarkAsync()
+    {
+        if (_busy) return;
+        _busy = true; _extStatusMsg = null;
+        try
+        {
+            var req = new ExternalBenchmarkRequest
+            {
+                DatasetTitle = _extTitle,
+                CsvFilePath = _extPath,
+                TargetColumn = _extTarget
+            };
+            var res = await Analytics.RunExternalBenchmarkAsync(req);
+            if (!res.Success) { _bannerError = true; _banner = res.Message; return; }
+            _extStatusMsg = res.Value!.StatusMessage;
+            await ReloadAllAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ActivateArtifactAsync(string id)
+    {
+        if (_busy) return;
+        _busy = true; _banner = null;
+        try
+        {
+            var res = await Analytics.ActivateArtifactAsync(id);
+            _bannerError = !res.Success;
+            _banner = res.Success ? "Model artifact validated and activated." : res.Message;
+            await ReloadAllAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private static string StatusBadgeClass(string status) => status switch
+    {
+        ModelValidationStatuses.OperationallyValidated => "text-bg-success",
+        ModelValidationStatuses.PendingValidation => "text-bg-primary",
+        ModelValidationStatuses.InsufficientData => "text-bg-secondary",
+        ModelValidationStatuses.BenchmarkOnly => "text-bg-dark",
+        _ => "text-bg-warning"
+    };
+
+    private static ChartSpec BuildForecastSpec(RegressionEvaluation fc)
+    {
+        var labels = fc.Points.Select(p => p.IsForecast ? $"{p.PeriodLabel} (Forecast)" : p.PeriodLabel).ToList();
+        var observed = fc.Points.Select(p => p.ActualValue).ToList();
+        var baseline = fc.Points.Select(p => p.HistoricalBaselineValue).ToList();
+        var ols = fc.Points.Select(p => (double?)p.DisplayPrediction).ToList();
+
+        return new ChartSpec
+        {
+            Kind = ChartKind.Line,
+            Labels = labels,
+            Datasets = new[]
+            {
+                new ChartDataset("Observed Demand", Array.Empty<double>(), "#0B2A5B", Dashed: false, FillArea: true, SparseData: observed),
+                new ChartDataset("Linear Regression Forecast", Array.Empty<double>(), "#C8102E", Dashed: true, FillArea: false, SparseData: ols),
+                new ChartDataset("Historical Avg Baseline", Array.Empty<double>(), "#5B6B80", Dashed: true, FillArea: false, SparseData: baseline)
+            }
+        };
+    }
+}

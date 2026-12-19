@@ -1,0 +1,234 @@
+@page "/focal/cases/{Id}/referral"
+@page "/focal/cases/{Id}/referral/{IntakeId}"
+@inject ClientService Clients
+@inject ReferralService Referrals
+@inject IClock Clock
+@inject BreadcrumbService Breadcrumbs
+@inject NavigationManager Nav
+
+<AccessGuard RequiredRole="UserRole.FocalPerson">
+    <PageTitle>Create Referral — UNA</PageTitle>
+
+    @if (!string.IsNullOrWhiteSpace(_loadError))
+    {
+        <div class="alert alert-danger" role="alert">@_loadError</div>
+        <a href="/focal/cases" class="btn btn-outline-secondary">Back to Case Monitoring</a>
+    }
+    else if (_client is null || _prefill is null)
+    {
+        <p class="text-muted">Loading referral form…</p>
+    }
+    else
+    {
+        <div class="una-page-header">
+            <div>
+                <h1 class="una-page-title">Create Formal Referral</h1>
+                <p class="una-page-subtitle">
+                    Client: <strong>@_client.DisplayName</strong> &middot;
+                    PCN: <strong>@(string.IsNullOrWhiteSpace(_prefill.ClientPcn) ? "—" : _prefill.ClientPcn)</strong> &middot;
+                    Sector: <strong>@_client.Sector</strong>
+                </p>
+            </div>
+            <a href="/focal/cases/@Id" class="btn btn-outline-secondary">Back to Case Details</a>
+        </div>
+
+        @if (_client.Status == CaseStatus.Closed)
+        {
+            <div class="alert alert-secondary" role="alert">
+                This case is <strong>Closed</strong>. Referrals cannot be created without an authorized CBSS reopening workflow.
+            </div>
+        }
+        else if (_client.Status == CaseStatus.PendingDocuments || _client.DocumentsTotal == 0 || _client.DocumentsComplete < _client.DocumentsTotal)
+        {
+            <div class="alert alert-warning" role="alert">
+                Required documents are incomplete (<strong>@_client.DocumentsComplete/@_client.DocumentsTotal</strong>).
+                Complete and verify all required documents in the <a href="/focal/cases/@Id/documents" class="alert-link">Document Checklist</a> before creating a referral.
+            </div>
+        }
+        else if (_prefill.EligibleVisits.Count == 0)
+        {
+            <div class="alert alert-warning" role="alert">
+                No completed or submitted intake visit is available yet. Complete the intake interview before creating a formal referral.
+            </div>
+        }
+        else if (_selectedOption?.HasOnwardReferral == true && !_selectedOption.AlreadyReferred)
+        {
+            <div class="alert alert-info py-2 small" role="status">
+                <strong>Pre-populated from Intake Step 6:</strong>
+                Receiving office and referral notes from visit <strong>@_selectedOption.IntakeCode</strong> have been loaded below. Review and confirm to create the formal referral.
+            </div>
+        }
+
+        @if (_selectedOption?.AlreadyReferred == true)
+        {
+            <div class="alert alert-warning py-2 small" role="alert">
+                Visit <strong>@_selectedOption.IntakeCode</strong> already has a formal referral on record. Select another completed visit or return to Case Details.
+            </div>
+        }
+
+        @if (_errors.Count > 0)
+        {
+            <div class="alert alert-danger" role="alert">
+                <ul class="mb-0">
+                    @foreach (var e in _errors) { <li>@e</li> }
+                </ul>
+            </div>
+        }
+
+        <form class="una-card una-card--accent" @onsubmit="SubmitAsync" @onsubmit:preventDefault novalidate>
+            <div class="una-card__header justify-content-between flex-wrap gap-2">
+                <h2 class="una-card__title">Referral Details</h2>
+                @if (_selectedOption is not null)
+                {
+                    <span class="small text-muted">
+                        Linked Intake Visit: <strong>@_selectedOption.IntakeCode</strong> (@DateDisplay.Date(_selectedOption.VisitDate))
+                    </span>
+                }
+            </div>
+            <div class="una-card__body">
+                @if (_prefill.EligibleVisits.Count > 0)
+                {
+                    <div class="row g-3 mb-3 p-3 rounded border bg-light small">
+                        <div class="col-md-5">
+                            <label for="ref-visit" class="form-label fw-semibold una-required">Intake Visit</label>
+                            <select id="ref-visit" class="form-select form-select-sm" value="@(_selectedIntakeId?.ToString() ?? "")" @onchange="OnSelectedVisitChanged">
+                                @foreach (var opt in _prefill.EligibleVisits)
+                                {
+                                    <option value="@opt.IntakeId">
+                                        @opt.IntakeCode &mdash; @DateDisplay.Date(opt.VisitDate) (@opt.Program) @(opt.AlreadyReferred ? "[Already Referred]" : opt.HasOnwardReferral ? "[Onward Referral Prefill]" : "")
+                                    </option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="text-muted fw-semibold">Purpose of Assistance</div>
+                            <div class="fw-semibold mt-1">@(_selectedOption?.PurposeOfAssistance ?? _prefill.PurposeOfAssistance)</div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="text-muted fw-semibold">Requested Amount</div>
+                            <div class="fw-semibold mt-1">@(_selectedOption?.RequestedAmount is { } amt ? $"PHP {amt:N2}" : "— (No cash requested)")</div>
+                        </div>
+                    </div>
+                }
+
+                <div class="row g-3">
+                    <div class="col-md-8">
+                        <label for="ref-office" class="form-label fw-semibold una-required">Receiving Office / Agency</label>
+                        <input id="ref-office" class="form-control" @bind="_office" placeholder="e.g., DOH Malasakit Center / Municipal SWDO" />
+                    </div>
+                    <div class="col-md-4">
+                        <label for="ref-date" class="form-label fw-semibold una-required">Referral Date</label>
+                        <input id="ref-date" type="date" class="form-control" @bind="_date" />
+                    </div>
+                    <div class="col-12">
+                        <label for="ref-notes" class="form-label fw-semibold">Referral Details &amp; Notes</label>
+                        <textarea id="ref-notes" rows="4" class="form-control" @bind="_notes" placeholder="Purpose of endorsement, attached documents, or instructions…"></textarea>
+                    </div>
+                </div>
+            </div>
+            <div class="una-card__header border-top bg-light justify-content-end">
+                <a href="/focal/cases/@Id" class="btn btn-outline-secondary">Cancel</a>
+                <button type="submit" class="btn btn-una-primary" disabled="@IsSubmitDisabled">
+                    @(_busy ? "Saving Referral…" : (_client.Status == CaseStatus.ReadyForIntake ? "Confirm & Save Formal Referral (Move to Referred)" : "Confirm & Save Visit Referral"))
+                </button>
+            </div>
+        </form>
+    }
+</AccessGuard>
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+    [Parameter] public string? IntakeId { get; set; }
+    [SupplyParameterFromQuery(Name = "intakeId")] public string? QueryIntakeId { get; set; }
+
+    private ClientDetail? _client;
+    private ReferralPrefill? _prefill;
+    private string? _selectedIntakeId;
+    private ReferralVisitOption? _selectedOption =>
+        _selectedIntakeId is { } sid ? _prefill?.EligibleVisits.FirstOrDefault(v => v.IntakeId == sid) : null;
+
+    private string? _loadError;
+    private string _office = "";
+    private DateTime? _date;
+    private string _notes = "";
+    private List<string> _errors = new();
+    private bool _busy;
+
+    protected override void OnInitialized() => _date ??= Clock.Today;
+
+    private bool IsSubmitDisabled =>
+        _busy
+        || _client is null
+        || _prefill is null
+        || _client.Status == CaseStatus.Closed
+        || _client.Status == CaseStatus.PendingDocuments
+        || _client.DocumentsTotal == 0
+        || _client.DocumentsComplete < _client.DocumentsTotal
+        || _selectedIntakeId is null
+        || _selectedOption?.AlreadyReferred == true;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loadError = null;
+        _errors.Clear();
+
+        var cRes = await Clients.GetAsync(Id);
+        if (!cRes.Success)
+        {
+            _loadError = cRes.Message;
+            return;
+        }
+        _client = cRes.Value!;
+
+        var targetIntakeId = IntakeId ?? QueryIntakeId;
+        var pRes = await Referrals.GetPrefillAsync(Id, targetIntakeId);
+        if (!pRes.Success)
+        {
+            _loadError = pRes.Message;
+            return;
+        }
+        _prefill = pRes.Value!;
+        _selectedIntakeId = _prefill.SelectedIntakeFormId;
+        _office = _prefill.ReceivingOffice;
+        _notes = _prefill.Notes;
+        _date = _prefill.SuggestedDate;
+
+        Breadcrumbs.SetForRole(UserRole.FocalPerson,
+            new BreadcrumbItem("Case Monitoring", "/focal/cases"),
+            new BreadcrumbItem(_client.DisplayName, $"/focal/cases/{Id}"),
+            new BreadcrumbItem("Create Referral", null));
+    }
+
+    private void OnSelectedVisitChanged(ChangeEventArgs e)
+    {
+        var vid = e.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(vid)) return;
+        _selectedIntakeId = vid;
+        if (_selectedOption is { } opt && opt.HasOnwardReferral)
+        {
+            _office = opt.ReceivingOffice;
+            _notes = opt.ReferralNotes;
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (IsSubmitDisabled) return;
+        _busy = true;
+        _errors.Clear();
+        try
+        {
+            var res = await Referrals.CreateForVisitAsync(Id, _office, _date, _notes, _selectedIntakeId);
+            if (!res.Success)
+            {
+                _errors = res.Errors;
+                return;
+            }
+            Nav.NavigateTo($"/focal/cases/{Id}");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

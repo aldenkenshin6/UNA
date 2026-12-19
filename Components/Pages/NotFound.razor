@@ -1,0 +1,27 @@
+@page "/not-found"
+@inject ISessionContext Session
+@inject NavigationManager Nav
+
+<PageTitle>Page Not Found — UNA</PageTitle>
+
+<div class="una-card una-card--accent mx-auto" style="max-width:560px; margin-top:2rem;">
+    <div class="una-card__header">
+        <h1 class="una-card__title">Page Not Found</h1>
+    </div>
+    <div class="una-card__body">
+        <p class="mb-3">The requested page does not exist or cannot be accessed from this route.</p>
+        <button type="button" class="btn btn-una-primary" @onclick="GoHome">
+            Return to Home
+        </button>
+    </div>
+</div>
+
+@code {
+    private void GoHome()
+    {
+        if (Session.CurrentUser is { } u)
+            Nav.NavigateTo(AuthService.HomeRoute(u.Role));
+        else
+            Nav.NavigateTo("/login");
+    }
+}

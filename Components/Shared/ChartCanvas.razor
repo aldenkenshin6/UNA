@@ -1,0 +1,105 @@
+@using UNAFinal.Services.Charts
+@implements IAsyncDisposable
+@inject IChartService Charts
+
+<figure class="una-chart" aria-labelledby="@(_id)-title">
+    <figcaption id="@(_id)-title" class="una-chart__title">@Title</figcaption>
+
+    @if (Spec.HasData)
+    {
+        <div class="una-chart__canvas" style="height:@(Height)px">
+            <canvas id="@_id" role="img" aria-label="@AltText"></canvas>
+        </div>
+
+        <details class="una-chart__alt">
+            <summary>View data as a table</summary>
+            <table class="una-chart__table">
+                <caption class="visually-hidden">@Title</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Category</th>
+                        @foreach (var d in Spec.Datasets)
+                        {
+                            <th scope="col">@d.Label</th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (var i = 0; i < Spec.Labels.Count; i++)
+                    {
+                        var row = i;
+                        <tr>
+                            <th scope="row">@Spec.Labels[row]</th>
+                            @foreach (var d in Spec.Datasets)
+                            {
+                                <td>@d.DisplayAt(row)</td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </details>
+    }
+    else
+    {
+        <div class="una-chart__empty" style="min-height:@(Height)px" role="status">
+            @EmptyMessage
+        </div>
+    }
+</figure>
+
+@code {
+    private readonly string _id = $"una-chart-{Guid.NewGuid():N}";
+    private string? _renderedSignature;
+    private bool _renderedHasData;
+    private bool _disposed;
+
+    [Parameter, EditorRequired] public ChartSpec Spec { get; set; } = new();
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public int Height { get; set; } = 280;
+    [Parameter] public string EmptyMessage { get; set; } = "No data available.";
+
+    private string AltText
+    {
+        get
+        {
+            var parts = new List<string>();
+            for (var i = 0; i < Spec.Labels.Count; i++)
+            {
+                var values = string.Join(", ", Spec.Datasets.Select(d =>
+                    (Spec.Datasets.Count > 1 ? d.Label + " " : string.Empty) +
+                    d.ValueStringAt(i)));
+                parts.Add($"{Spec.Labels[i]}: {values}");
+            }
+            return $"{Title}. {string.Join("; ", parts)}";
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_disposed) return;
+
+        var signature = Spec.Signature;
+        var hasData = Spec.HasData;
+        if (signature == _renderedSignature && hasData == _renderedHasData) return;
+
+        _renderedSignature = signature;
+        _renderedHasData = hasData;
+
+        try
+        {
+            if (hasData)
+                await Charts.RenderAsync(_id, Spec);   // destroys any previous instance first
+            else
+                await Charts.DestroyAsync(_id);
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        try { await Charts.DestroyAsync(_id); }
+        catch (JSDisconnectedException) { }
+    }
+}

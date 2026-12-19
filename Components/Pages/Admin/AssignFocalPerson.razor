@@ -1,0 +1,16 @@
+@page "/admin/assign"
+@inject ISessionContext Session
+@inject NavigationManager Nav
+
+<AccessGuard RequiredRole="UserRole.Administrator">
+    <PageTitle>Redirecting to User Management — UNA</PageTitle>
+    <p class="text-muted">Redirecting to User Management…</p>
+</AccessGuard>
+
+@code {
+    protected override void OnInitialized()
+    {
+        if (Session.CurrentUser?.Role == UserRole.Administrator)
+            Nav.NavigateTo("/admin/users", replace: true);
+    }
+}

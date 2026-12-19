@@ -1,0 +1,203 @@
+@page "/admin/clients"
+@inject ClientService Clients
+@inject AssignmentService Assignments
+@inject BreadcrumbService Breadcrumbs
+@inject NavigationManager Nav
+
+<AccessGuard RequiredRole="UserRole.Administrator">
+    <PageTitle>All Clients — UNA</PageTitle>
+
+    <div class="una-page-header">
+        <div>
+            <h1 class="una-page-title">All Clients</h1>
+            <p class="una-page-subtitle">System-wide client registry. All client names are masked for Administrator privacy.</p>
+        </div>
+    </div>
+
+    @if (_summary is not null)
+    {
+        <section aria-label="All clients summary" class="una-kpi-grid">
+            <div class="una-kpi">
+                <div class="una-kpi__label">Total Clients</div>
+                <div class="una-kpi__value">@_summary.TotalClients</div>
+                <div class="una-kpi__note">@_summary.IntakeCompleted intake completed</div>
+            </div>
+            <div class="una-kpi una-kpi--warn">
+                <div class="una-kpi__label">Active Cases</div>
+                <div class="una-kpi__value">@_summary.ActiveCases</div>
+                <div class="una-kpi__note">@_summary.PendingDocuments pending docs &middot; @_summary.ReadyForIntake ready for intake</div>
+            </div>
+            <div class="una-kpi una-kpi--blue">
+                <div class="una-kpi__label">Confirmed Cases</div>
+                <div class="una-kpi__value">@_summary.ConfirmedCases</div>
+                <div class="una-kpi__note">@_summary.Referred referred &middot; @_summary.InProgress in progress</div>
+            </div>
+            <div class="una-kpi una-kpi--success">
+                <div class="una-kpi__label">Closed Cases</div>
+                <div class="una-kpi__value">@_summary.ClosedCases</div>
+                <div class="una-kpi__note">@(_summary.TotalClients > 0 ? $"{Math.Round(_summary.ClosedCases * 100.0 / _summary.TotalClients, 1):0.#}% of all clients" : "No closed cases yet")</div>
+            </div>
+            <div class="una-kpi una-kpi--crimson">
+                <div class="una-kpi__label">Total Service Hours</div>
+                <div class="una-kpi__value">@_summary.TotalServiceHours.ToString("0.##")</div>
+                <div class="una-kpi__note">Across all @_summary.TotalClients clients</div>
+            </div>
+        </section>
+    }
+
+    <div class="una-card una-card--accent">
+        <div class="una-card__body pb-2">
+            <div class="una-filters">
+                <div class="una-filter-field" style="flex:2 1 220px;">
+                    <label for="ac-search">Search (masked name, ref #, concern, Focal)</label>
+                    <input id="ac-search" type="search" class="form-control" value="@_query.Search" @oninput="OnSearch" placeholder="Search…" />
+                </div>
+                <div class="una-filter-field">
+                    <label for="ac-sector">Sector</label>
+                    <select id="ac-sector" class="form-select" value="@_query.Sector" @onchange="OnSector">
+                        <option value="">All Sectors</option>
+                        @foreach (var opt in SectorCatalog.AssignableOptions) { <option value="@opt.StorageValue">@opt.DisplayLabel</option> }
+                    </select>
+                </div>
+                <div class="una-filter-field">
+                    <label for="ac-status">Case Status</label>
+                    <select id="ac-status" class="form-select" value="@_statusFilter" @onchange="OnStatus">
+                        <option value="">All Statuses</option>
+                        @foreach (var s in EnumLabels.AllStatuses) { <option value="@s">@s.Label()</option> }
+                    </select>
+                </div>
+                <div class="una-filter-field">
+                    <label for="ac-focal">Assigned Focal Person</label>
+                    <select id="ac-focal" class="form-select" value="@_focalFilter" @onchange="OnFocal">
+                        <option value="">All Focal Persons</option>
+                        @foreach (var f in _focals) { <option value="@f.Id">@f.Name</option> }
+                    </select>
+                </div>
+                <div>
+                    <button type="button" class="btn btn-outline-secondary" @onclick="ClearAsync">Clear Filters</button>
+                </div>
+            </div>
+
+            <div class="small text-muted mb-2">
+                Matching clients: <strong>@(_page?.Info.TotalRecords ?? 0)</strong>
+                @if (_filteredSummary is not null)
+                {
+                    <span> &middot; Matching service hours: <strong>@_filteredSummary.TotalServiceHours.ToString("0.##")</strong></span>
+                }
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <div class="alert alert-danger mx-3" role="alert">@_error</div>
+        }
+        else if (_page is null)
+        {
+            <p class="p-3 text-muted mb-0">Loading clients…</p>
+        }
+        else if (_page.Items.Count == 0)
+        {
+            <div class="p-3">
+                <div class="una-empty" role="status">No clients match the applied filters.</div>
+            </div>
+        }
+        else
+        {
+            <div class="una-table-wrap">
+                <table class="una-table">
+                    <thead>
+                        <tr>
+                            <th>Record Ref</th>
+                            <th>Client Name (Masked)</th>
+                            <th>Sector</th>
+                            <th>Concern</th>
+                            <th>Status</th>
+                            <th>Assigned Focal</th>
+                            <th>Registered</th>
+                            <th class="text-end">Hours</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in _page.Items)
+                        {
+                            var id = c.Id;
+                            <tr class="una-row-link"
+                                tabindex="0"
+                                role="button"
+                                aria-label="View client details for @c.DisplayName"
+                                @onclick="() => OpenClient(id)"
+                                @onkeydown="(e) => OnRowKey(e, id)">
+                                <td class="text-nowrap fw-semibold">#@c.Id</td>
+                                <td class="fw-semibold" style="color:var(--una-navy);">@c.DisplayName</td>
+                                <td>@c.Sector</td>
+                                <td>@c.Concern</td>
+                                <td><StatusBadge Case="c.EffectiveStatus" /></td>
+                                <td>@c.AssignedFocalPersonName</td>
+                                <td class="text-nowrap">@DateDisplay.Date(c.RegisteredDate)</td>
+                                <td class="text-end">@c.ServiceHours.ToString("0.##")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <PaginationBar Info="@(_page?.Info ?? new PageInfo(1, Paging.ManagementPageSize, 0))"
+                       AlwaysVisible="true"
+                       AriaLabel="All clients pagination"
+                       OnPageChanged="OnPageChangedAsync" />
+    </div>
+</AccessGuard>
+
+@code {
+    private ClientQuery _query = new() { PageSize = Paging.ManagementPageSize };
+    private string _statusFilter = "";
+    private string _focalFilter = "";
+    private List<FocalPersonRow> _focals = new();
+    private PagedResult<ClientSummary>? _page;
+    private ClientSummaryStats? _summary;
+    private ClientSummaryStats? _filteredSummary;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Breadcrumbs.SetForRole(UserRole.Administrator, new BreadcrumbItem("All Clients", null));
+        var fRes = await Assignments.ListFocalPersonsAsync(includeInactive: true);
+        if (fRes.Success) _focals = fRes.Value!;
+        var sRes = await Clients.GetSummaryStatsAsync();
+        if (sRes.Success) _summary = sRes.Value;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _query.Status = Enum.TryParse<CaseStatus>(_statusFilter, out var st) ? st : null;
+        _query.FocalPersonId = string.IsNullOrWhiteSpace(_focalFilter) ? null : _focalFilter;
+        var res = await Clients.ListAsync(_query);
+        if (!res.Success) _error = res.Message;
+        else
+        {
+            _page = res.Value!;
+            _query.Page = _page.Info.Page;
+            var fStats = await Clients.GetSummaryStatsAsync(_query);
+            _filteredSummary = fStats.Success ? fStats.Value : null;
+        }
+    }
+
+    private Task OnSearch(ChangeEventArgs e) { _query.Search = e.Value?.ToString(); _query.Page = 1; return LoadAsync(); }
+    private Task OnSector(ChangeEventArgs e) { _query.Sector = e.Value?.ToString(); _query.Page = 1; return LoadAsync(); }
+    private Task OnStatus(ChangeEventArgs e) { _statusFilter = e.Value?.ToString() ?? ""; _query.Page = 1; return LoadAsync(); }
+    private Task OnFocal(ChangeEventArgs e) { _focalFilter = e.Value?.ToString() ?? ""; _query.Page = 1; return LoadAsync(); }
+
+    private Task ClearAsync()
+    {
+        _query = new ClientQuery { PageSize = Paging.ManagementPageSize };
+        _statusFilter = "";
+        _focalFilter = "";
+        return LoadAsync();
+    }
+
+    private Task OnPageChangedAsync(int page) { _query.Page = page; return LoadAsync(); }
+    private void OpenClient(string id) => Nav.NavigateTo($"/admin/clients/{id}");
+    private void OnRowKey(KeyboardEventArgs e, string id) { if (e.Key is "Enter" or " ") OpenClient(id); }
+}

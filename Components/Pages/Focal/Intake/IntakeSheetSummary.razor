@@ -1,0 +1,466 @@
+@using UNAFinal.Core.Domain
+@using UNAFinal.Core.Services
+@inject IJSRuntime JS
+
+<div class="mb-3 d-flex flex-wrap gap-2 align-items-center justify-content-between">
+    <div>
+        @if (_documentOutput is null)
+        {
+            <span class="small fw-semibold" style="color:var(--una-navy);">
+                Consolidated Summary (Steps 1–6) &mdash; Select <em>Edit</em> on any card to update a section before submitting.
+            </span>
+        }
+        else
+        {
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => _documentOutput = null">
+                &larr; Back to Consolidated Summary
+            </button>
+        }
+    </div>
+
+    @if (!HideConfidentialPii)
+    {
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <span class="small text-muted d-none d-md-inline">Optional Document Outputs:</span>
+            <button type="button"
+                    class="btn btn-sm @(_documentOutput == "info" ? "btn-una-primary" : "btn-outline-secondary")"
+                    @onclick='() => ToggleOutput("info")'>
+                Information Sheet
+            </button>
+            <button type="button"
+                    class="btn btn-sm @(_documentOutput == "gis" ? "btn-una-primary" : "btn-outline-secondary")"
+                    @onclick='() => ToggleOutput("gis")'>
+                General Intake Sheet
+            </button>
+            @if (_documentOutput is not null)
+            {
+                <button type="button" class="btn btn-sm btn-una-crimson" @onclick="PrintSheetAsync">
+                    Print Sheet
+                </button>
+            }
+        </div>
+    }
+</div>
+
+@if (_documentOutput is null)
+{
+    <div class="row g-3">
+        <!-- Step 1 -->
+        <div class="col-md-6">
+            <div class="border rounded p-3 h-100 bg-light">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <strong style="color:var(--una-navy);">Step 1: Visit Details</strong>
+                    @if (OnJumpToStep.HasDelegate && !IsReadOnly)
+                    {
+                        <button type="button" class="btn btn-link btn-sm p-0" @onclick="() => OnJumpToStep.InvokeAsync(0)">Edit</button>
+                    }
+                </div>
+                <dl class="row mb-0 small">
+                    <dt class="col-5">Intake ID</dt><dd class="col-7">@(string.IsNullOrWhiteSpace(Intake.IntakeCode) ? "(Assigned on save)" : Intake.IntakeCode)</dd>
+                    <dt class="col-5">Office</dt><dd class="col-7">@Intake.Visit.Office</dd>
+                    <dt class="col-5">Visit Date / Time</dt><dd class="col-7">@(Intake.Visit.VisitDate?.ToString("MM/dd/yyyy") ?? "—") @Intake.Visit.VisitTime</dd>
+                    <dt class="col-5">Client Type@(HideConfidentialPii ? "" : " / PCN")</dt>
+                    <dd class="col-7">@Intake.Visit.ClientType @if (!HideConfidentialPii) { <span>&middot; PCN: @Val(Intake.Visit.Pcn)</span> }</dd>
+                    <dt class="col-5">Program</dt><dd class="col-7">@(Intake.Visit.Program == "Others" ? $"Others: {Intake.Visit.ProgramOtherName}" : Intake.Visit.Program)</dd>
+                    <dt class="col-5">Location / Arrival</dt><dd class="col-7">@Intake.Visit.ServiceLocation &middot; @Intake.Visit.ModeOfVisit</dd>
+                    <dt class="col-5">Encoding Staff</dt><dd class="col-7">@Val(Intake.EncodedByName)</dd>
+                </dl>
+            </div>
+        </div>
+
+        <!-- Step 2 -->
+        <div class="col-md-6">
+            <div class="border rounded p-3 h-100 bg-light">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <strong style="color:var(--una-navy);">Step 2: Client Verification &amp; Beneficiary</strong>
+                    @if (OnJumpToStep.HasDelegate && !IsReadOnly)
+                    {
+                        <button type="button" class="btn btn-link btn-sm p-0" @onclick="() => OnJumpToStep.InvokeAsync(1)">Edit</button>
+                    }
+                </div>
+                <dl class="row mb-0 small">
+                    <dt class="col-5">Client / Rep.</dt><dd class="col-7 fw-semibold">@FullName(Intake.Information.FirstName, Intake.Information.MiddleName, Intake.Information.LastName, Intake.Information.Extension)</dd>
+                    @if (!HideConfidentialPii)
+                    {
+                        <dt class="col-5">Address</dt><dd class="col-7">@AddressDisplay(Intake.Information.CompleteAddress, Intake.Information.HouseNumberStreet, Intake.Information.Barangay, Intake.Information.CityMunicipality, Intake.Information.ProvinceDistrict, Intake.Information.Region)</dd>
+                        <dt class="col-5">Birthdate / Age</dt><dd class="col-7">@(Intake.Information.BirthdateUnknown ? $"Unknown (Reported: {Intake.Information.ReportedAge?.ToString() ?? "—"})" : $"{Intake.Information.DateOfBirth?.ToString("MM/dd/yyyy") ?? "Registered"} (Age: {Intake.Information.Age?.ToString() ?? "—"})")</dd>
+                        <dt class="col-5">Mobile / Income</dt><dd class="col-7">@Val(Intake.Information.MobileNumber) &middot; @Money(Intake.Information.MonthlyIncome)</dd>
+                    }
+                    else
+                    {
+                        <dt class="col-5">Age / Income</dt><dd class="col-7">Age: @(Intake.Information.Age?.ToString() ?? "—") &middot; @Money(Intake.Information.MonthlyIncome)</dd>
+                    }
+                    <dt class="col-5">Beneficiary</dt>
+                    <dd class="col-7">
+                        @if (Intake.Beneficiary.SameAsClient)
+                        {
+                            <span>Same as client above (counted once)</span>
+                        }
+                        else
+                        {
+                            <span>@FullName(Intake.Beneficiary.FirstName, Intake.Beneficiary.MiddleName, Intake.Beneficiary.LastName, Intake.Beneficiary.Extension) (@Val(Intake.Beneficiary.RelationshipToRepresentative))</span>
+                        }
+                    </dd>
+                    @if (!HideConfidentialPii)
+                    {
+                        <dt class="col-5">Beneficiary Address</dt><dd class="col-7">@(Intake.Beneficiary.SameAsClient ? AddressDisplay(Intake.Information.CompleteAddress, Intake.Information.HouseNumberStreet, Intake.Information.Barangay, Intake.Information.CityMunicipality, Intake.Information.ProvinceDistrict, Intake.Information.Region) : AddressDisplay(Intake.Beneficiary.CompleteAddress, Intake.Beneficiary.HouseNumberStreet, Intake.Beneficiary.Barangay, Intake.Beneficiary.CityMunicipality, Intake.Beneficiary.ProvinceDistrict, Intake.Beneficiary.Region))</dd>
+                    }
+                </dl>
+            </div>
+        </div>
+
+        <!-- Step 3 -->
+        <div class="col-md-6">
+            <div class="border rounded p-3 h-100 bg-light">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <strong style="color:var(--una-navy);">Step 3: Family &amp; Assistance Info</strong>
+                    @if (OnJumpToStep.HasDelegate && !IsReadOnly)
+                    {
+                        <button type="button" class="btn btn-link btn-sm p-0" @onclick="() => OnJumpToStep.InvokeAsync(2)">Edit</button>
+                    }
+                </div>
+                <dl class="row mb-0 small">
+                    <dt class="col-5">Prior DSWD Aid</dt><dd class="col-7">@YesNo(Intake.Information.HasPreviousDswdAssistance) (@PopulatedAidCount rows)</dd>
+                    <dt class="col-5">Family Members</dt><dd class="col-7">@PopulatedFamilyCount row(s) &middot; Household monthly: @Money(IntakeCalculations.HouseholdMonthlyIncome(Intake.Information, Intake.Beneficiary, Intake.FamilyMembers))</dd>
+                    <dt class="col-5">Purpose</dt><dd class="col-7">@Val(Intake.Purpose.PurposeOfAssistance)</dd>
+                    <dt class="col-5">Amount Needed</dt><dd class="col-7 fw-semibold">@Money(Intake.Purpose.AmountNeeded) <span class="text-muted">(Requested)</span></dd>
+                    @if (Intake.Purpose.IsMedicalCase)
+                    {
+                        <dt class="col-5">Diagnosis</dt><dd class="col-7">@Val(Intake.Purpose.Diagnosis)</dd>
+                    }
+                    @if (Intake.Purpose.IsFuneralCase)
+                    {
+                        <dt class="col-5">Cause of Death</dt><dd class="col-7">@Val(Intake.Purpose.CauseOfDeath)</dd>
+                    }
+                    <dt class="col-5">Requested Mode</dt><dd class="col-7">@RequestedModes()</dd>
+                </dl>
+            </div>
+        </div>
+
+        <!-- Step 4 -->
+        <div class="col-md-6">
+            <div class="border rounded p-3 h-100 bg-light">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <strong style="color:var(--una-navy);">Step 4: Financial &amp; Crisis Assessment</strong>
+                    @if (OnJumpToStep.HasDelegate && !IsReadOnly)
+                    {
+                        <button type="button" class="btn btn-link btn-sm p-0" @onclick="() => OnJumpToStep.InvokeAsync(3)">Edit</button>
+                    }
+                </div>
+                <dl class="row mb-0 small">
+                    <dt class="col-5">Workers (Emp/Seas)</dt><dd class="col-7">@(Intake.Income.EmployedCount?.ToString() ?? "—") employed &middot; @(Intake.Income.SeasonalWorkerCount?.ToString() ?? "—") seasonal</dd>
+                    <dt class="col-5">Combined Income</dt><dd class="col-7">@Money(Intake.Income.CombinedFamilyIncome)</dd>
+                    <dt class="col-5">Monthly Expenses</dt><dd class="col-7">@Money(Intake.Budget.MonthlyExpenses) &middot; Emergency Fund: @YesNo(Intake.Budget.HasEmergencyFund)</dd>
+                    <dt class="col-5">Disease Duration</dt><dd class="col-7">@Val(Intake.Crisis.DiseaseDuration)</dd>
+                    <dt class="col-5">Recent Crisis (3 mos)</dt><dd class="col-7">@YesNo(Intake.Crisis.HadRecentCrisis) @(Intake.Crisis.HadRecentCrisis == true ? $"({ActiveCrisisLabels()})" : "")</dd>
+                    <dt class="col-5">External Resources</dt><dd class="col-7">@ExternalLabels()</dd>
+                </dl>
+            </div>
+        </div>
+
+        <!-- Step 5 -->
+        <div class="col-md-6">
+            <div class="border rounded p-3 h-100 bg-light">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <strong style="color:var(--una-navy);">Step 5: Classification &amp; Assessment</strong>
+                    @if (OnJumpToStep.HasDelegate && !IsReadOnly)
+                    {
+                        <button type="button" class="btn btn-link btn-sm p-0" @onclick="() => OnJumpToStep.InvokeAsync(4)">Edit</button>
+                    }
+                </div>
+                <dl class="row mb-0 small">
+                    <dt class="col-5">Target Sectors</dt><dd class="col-7">@(Intake.SectorClass.TargetSectors.Count == 0 ? "—" : string.Join(", ", Intake.SectorClass.TargetSectors))</dd>
+                    <dt class="col-5">Subcategories</dt><dd class="col-7">@(Intake.SectorClass.Subcategories.Count == 0 ? "—" : string.Join(", ", Intake.SectorClass.Subcategories))</dd>
+                    <dt class="col-5">6-Month Total</dt><dd class="col-7 fw-bold">@Money(IntakeCalculations.SixMonthTotal(Intake.SixMonthIncomes))</dd>
+                    <dt class="col-5">Problem Presented</dt><dd class="col-7">@Val(Intake.Assessment.ProblemPresented)</dd>
+                    <dt class="col-5">Worker Assessment</dt><dd class="col-7">@Val(Intake.Assessment.SocialWorkerAssessment)</dd>
+                </dl>
+            </div>
+        </div>
+
+        <!-- Step 6 -->
+        <div class="col-md-6">
+            <div class="border rounded p-3 h-100 bg-light">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <strong style="color:var(--una-navy);">Step 6: Assistance, Consent &amp; Review</strong>
+                    @if (OnJumpToStep.HasDelegate && !IsReadOnly)
+                    {
+                        <button type="button" class="btn btn-link btn-sm p-0" @onclick="() => OnJumpToStep.InvokeAsync(5)">Edit</button>
+                    }
+                </div>
+                <dl class="row mb-0 small">
+                    <dt class="col-5">Assistance Types</dt><dd class="col-7">@AssistanceTypesSummary()</dd>
+                    <dt class="col-5">Recorded Rows</dt><dd class="col-7">@PopulatedAssistanceCount row(s) &middot; Total: @Money(Intake.AssistanceEntries.Where(a => a.Amount is > 0).Sum(a => a.Amount!.Value))</dd>
+                    @if (Intake.Plan.OnwardReferral)
+                    {
+                        <dt class="col-5">Onward Referral</dt><dd class="col-7">@Val(Intake.Plan.ReferredToOffice) — @Val(Intake.Plan.ReferralNotes)</dd>
+                    }
+                    <dt class="col-5">Consent</dt><dd class="col-7">@(Intake.Consent.ConsentAcknowledged ? $"Acknowledged by {Intake.Consent.PrintedName} ({Intake.Consent.VerificationMethod})" : "Not yet acknowledged")</dd>
+                    <dt class="col-5">Interviewed By</dt><dd class="col-7">@Val(Intake.Consent.InterviewerName) @(Intake.Consent.InterviewerSignatureConfirmed ? "(Signed)" : "")</dd>
+                    <dt class="col-5">Reviewed / Approved</dt><dd class="col-7">@(string.IsNullOrWhiteSpace(Intake.ReviewedByName) ? "Pending Authorized Reviewer" : $"{Intake.ReviewedByName} ({Intake.ReviewedAt?.ToString("MM/dd/yyyy")})")</dd>
+                </dl>
+                @if (PopulatedAssistanceCount > 0)
+                {
+                    <div class="mt-2">@RenderAssistanceRows()</div>
+                }
+            </div>
+        </div>
+    </div>
+}
+else if (_documentOutput == "info")
+{
+    <div class="border rounded p-4 bg-white">
+        <div class="text-center border-bottom pb-2 mb-3">
+            <div class="small text-muted fw-semibold">DSWD @Intake.Visit.Office &mdash; Community-Based Services Section</div>
+            <h3 class="h5 fw-bold mb-0" style="color:var(--una-navy);">INFORMATION SHEET (Pages 1–2 Summary)</h3>
+            <div class="small text-muted">Visit Date: @(Intake.Visit.VisitDate?.ToString("MM/dd/yyyy") ?? "—") &middot; Intake ID: @Intake.IntakeCode@(!HideConfidentialPii ? $" · PCN: {Val(Intake.Visit.Pcn)}" : "")</div>
+        </div>
+        <h4 class="h6 fw-bold" style="color:var(--una-navy);">A. Client / Authorized Representative</h4>
+        <p class="small">
+            <strong>Name:</strong> @FullName(Intake.Information.FirstName, Intake.Information.MiddleName, Intake.Information.LastName, Intake.Information.Extension) &middot;
+            <strong>Sex:</strong> @Val(Intake.Information.Sex) &middot;
+            <strong>DOB / Age:</strong> @(Intake.Information.DateOfBirth?.ToString("MM/dd/yyyy") ?? "Unknown") (@(Intake.Information.Age?.ToString() ?? "—")) &middot;
+            <strong>Civil Status:</strong> @Val(Intake.Information.CivilStatus) &middot;
+            <strong>Mobile:</strong> @Val(Intake.Information.MobileNumber)<br />
+            <strong>Address:</strong> @AddressDisplay(Intake.Information.CompleteAddress, Intake.Information.HouseNumberStreet, Intake.Information.Barangay, Intake.Information.CityMunicipality, Intake.Information.ProvinceDistrict, Intake.Information.Region)<br />
+            <strong>Occupation:</strong> @Val(Intake.Information.Occupation) &middot; <strong>Monthly Income:</strong> @Money(Intake.Information.MonthlyIncome)
+        </p>
+
+        <h4 class="h6 fw-bold" style="color:var(--una-navy);">B. Beneficiary</h4>
+        <p class="small">
+            @if (Intake.Beneficiary.SameAsClient)
+            {
+                <span>Same as above / Katulad ng nasa itaas (Relationship: Self).</span>
+            }
+            else
+            {
+                <span>
+                    <strong>Name:</strong> @FullName(Intake.Beneficiary.FirstName, Intake.Beneficiary.MiddleName, Intake.Beneficiary.LastName, Intake.Beneficiary.Extension) &middot;
+                    <strong>Relationship:</strong> @Val(Intake.Beneficiary.RelationshipToRepresentative) &middot;
+                    <strong>DOB / Age:</strong> @(Intake.Beneficiary.DateOfBirth?.ToString("MM/dd/yyyy") ?? "Unknown") (@(Intake.Beneficiary.Age?.ToString() ?? "—")) &middot;
+                    <strong>Mobile:</strong> @Val(Intake.Beneficiary.MobileNumber)<br />
+                    <strong>Address:</strong> @AddressDisplay(Intake.Beneficiary.CompleteAddress, Intake.Beneficiary.HouseNumberStreet, Intake.Beneficiary.Barangay, Intake.Beneficiary.CityMunicipality, Intake.Beneficiary.ProvinceDistrict, Intake.Beneficiary.Region)
+                </span>
+            }
+        </p>
+
+        <h4 class="h6 fw-bold" style="color:var(--una-navy);">C. Previous DSWD Assistance (@YesNo(Intake.Information.HasPreviousDswdAssistance))</h4>
+        @if (Intake.Information.HasPreviousDswdAssistance == true && PopulatedAidCount > 0)
+        {
+            @RenderAidList()
+        }
+        else
+        {
+            <p class="small text-muted">None recorded.</p>
+        }
+
+        <h4 class="h6 fw-bold mt-3" style="color:var(--una-navy);">D. Family Composition (@PopulatedFamilyCount member(s))</h4>
+        @RenderFamilyList()
+
+        <div class="border-top pt-2 mt-3 small">
+            <strong>Declaration &amp; Consent:</strong> @(Intake.Consent.ConsentAcknowledged ? $"Acknowledged by {Intake.Consent.PrintedName} [{Intake.Consent.VerificationMethod}, Ref: {Val(Intake.Consent.SignedFormReference)}]" : "Pending acknowledgment")
+        </div>
+    </div>
+}
+else
+{
+    <div class="border rounded p-4 bg-white">
+        <div class="text-center border-bottom pb-2 mb-3">
+            <div class="small text-muted fw-semibold">DSWD @Intake.Visit.Office &mdash; Community-Based Services Section</div>
+            <h3 class="h5 fw-bold mb-0" style="color:var(--una-navy);">GENERAL INTAKE SHEET (Pages 1–2 Summary)</h3>
+            <div class="small text-muted">Date: @(Intake.Visit.VisitDate?.ToString("MM/dd/yyyy") ?? "—") &middot; Program: @(Intake.Visit.Program == "Others" ? Intake.Visit.ProgramOtherName : Intake.Visit.Program) &middot; Location: @Intake.Visit.ServiceLocation &middot; Visit: @Intake.Visit.ModeOfVisit (@Intake.Visit.ClientType)</div>
+        </div>
+        <p class="small">
+            <strong>Client:</strong> @FullName(Intake.Information.FirstName, Intake.Information.MiddleName, Intake.Information.LastName, Intake.Information.Extension) &nbsp;|&nbsp;
+            <strong>Beneficiary:</strong> @(Intake.Beneficiary.SameAsClient ? "Same as client" : FullName(Intake.Beneficiary.FirstName, Intake.Beneficiary.MiddleName, Intake.Beneficiary.LastName, Intake.Beneficiary.Extension))<br />
+            <strong>Requested Purpose:</strong> @Val(Intake.Purpose.PurposeOfAssistance) &nbsp;|&nbsp;
+            <strong>Amount Needed:</strong> @Money(Intake.Purpose.AmountNeeded) &nbsp;|&nbsp;
+            <strong>Requested Mode:</strong> @RequestedModes()
+        </p>
+
+        <h4 class="h6 fw-bold" style="color:var(--una-navy);">Sections I–VII: Financial, Budget, Crisis, Support, External, Self-Help &amp; Risks</h4>
+        <ul class="small mb-3">
+            <li><strong>Financial &amp; Budget:</strong> Employed: @(Intake.Income.EmployedCount?.ToString() ?? "—"), Seasonal: @(Intake.Income.SeasonalWorkerCount?.ToString() ?? "—"), Combined Income: @Money(Intake.Income.CombinedFamilyIncome), Monthly Expenses: @Money(Intake.Budget.MonthlyExpenses), Insurance: @YesNo(Intake.Income.HasInsurance), Savings: @YesNo(Intake.Income.HasSavings), Emergency Fund: @YesNo(Intake.Budget.HasEmergencyFund)</li>
+            <li><strong>Disease Duration / Crisis (3 mos):</strong> @Val(Intake.Crisis.DiseaseDuration) &middot; Recent Crisis: @YesNo(Intake.Crisis.HadRecentCrisis) @ActiveCrisisLabels()</li>
+            <li><strong>External Resources:</strong> @ExternalLabels()</li>
+            <li><strong>Efforts &amp; Risks:</strong> Sought work: @YesNo(Intake.SelfHelp.SoughtWorkOrExtraIncome), Contacted org: @YesNo(Intake.SelfHelp.ContactedRelevantOrg), Vulnerable member: @YesNo(Intake.Risks.HasVulnerableMember), Unable to work: @YesNo(Intake.Risks.HasUnableToWorkMember), Hard to secure work: @YesNo(Intake.Risks.HardToSecureEmployment)</li>
+        </ul>
+
+        <h4 class="h6 fw-bold" style="color:var(--una-navy);">Section VIII: Sector &amp; 6-Month Income</h4>
+        <p class="small">
+            <strong>Target Sectors:</strong> @(Intake.SectorClass.TargetSectors.Count == 0 ? "—" : string.Join(", ", Intake.SectorClass.TargetSectors)) &nbsp;|&nbsp;
+            <strong>Subcategories:</strong> @(Intake.SectorClass.Subcategories.Count == 0 ? "—" : string.Join(", ", Intake.SectorClass.Subcategories)) &nbsp;|&nbsp;
+            <strong>6-Month Income Total:</strong> <strong>@Money(IntakeCalculations.SixMonthTotal(Intake.SixMonthIncomes))</strong>
+        </p>
+
+        <h4 class="h6 fw-bold" style="color:var(--una-navy);">Sections IX–X: Case Notes &amp; Assistance Details</h4>
+        <p class="small mb-1"><strong>Problem Presented:</strong> @Val(Intake.Assessment.ProblemPresented)</p>
+        <p class="small mb-2"><strong>Worker's Assessment:</strong> @Val(Intake.Assessment.SocialWorkerAssessment)</p>
+        <p class="small mb-1"><strong>Assistance Types:</strong> @AssistanceTypesSummary()</p>
+        @if (Intake.Plan.OnwardReferral)
+        {
+            <p class="small mb-2"><strong>Onward Referral:</strong> @Val(Intake.Plan.ReferredToOffice) — @Val(Intake.Plan.ReferralNotes)</p>
+        }
+        @RenderAssistanceRows()
+
+        <div class="row mt-3 pt-2 border-top small">
+            <div class="col-md-4"><strong>Encoded by:</strong> @Val(Intake.EncodedByName)</div>
+            <div class="col-md-4"><strong>Interviewed by:</strong> @Val(Intake.Consent.InterviewerName)</div>
+            <div class="col-md-4"><strong>Reviewed / Approved by:</strong> @(string.IsNullOrWhiteSpace(Intake.ReviewedByName) ? "Pending Review" : Intake.ReviewedByName)</div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IntakeForm Intake { get; set; } = new();
+    [Parameter] public bool IsReadOnly { get; set; }
+    [Parameter] public bool HideConfidentialPii { get; set; }
+    [Parameter] public EventCallback<int> OnJumpToStep { get; set; }
+
+    private string? _documentOutput;
+
+    private void ToggleOutput(string sheet) =>
+        _documentOutput = _documentOutput == sheet ? null : sheet;
+
+    private async Task PrintSheetAsync()
+    {
+        try { await JS.InvokeVoidAsync("print"); } catch { }
+    }
+
+    private int PopulatedAidCount => Intake.PreviousAidEntries.Count(a => !string.IsNullOrWhiteSpace(a.Description) || a.DateReceived is not null);
+    private int PopulatedFamilyCount => Intake.FamilyMembers.Count(f => !string.IsNullOrWhiteSpace(f.Name));
+    private int PopulatedAssistanceCount => Intake.AssistanceEntries.Count(a => !string.IsNullOrWhiteSpace(a.Purpose) || a.Amount is not null || !string.IsNullOrWhiteSpace(a.FundSource) || a.FundSourceIsOther);
+
+    private RenderFragment RenderAidList() => __builder =>
+    {
+        var items = Intake.PreviousAidEntries.Where(a => !string.IsNullOrWhiteSpace(a.Description) || a.DateReceived is not null).ToList();
+        <table class="table table-sm table-bordered small mb-2">
+            <thead><tr><th>#</th><th>Sheet</th><th>Assistance Received</th><th>Date Received</th></tr></thead>
+            <tbody>
+                @for (var i = 0; i < items.Count; i++)
+                {
+                    <tr>
+                        <td>@(i + 1)</td>
+                        <td>@(i < 5 ? "Page 1" : "Page 2 (Cont.)")</td>
+                        <td>@items[i].Description</td>
+                        <td>@(items[i].DateReceived?.ToString("MM/dd/yyyy") ?? "—")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    };
+
+    private RenderFragment RenderFamilyList() => __builder =>
+    {
+        var items = Intake.FamilyMembers.Where(f => !string.IsNullOrWhiteSpace(f.Name)).ToList();
+        if (items.Count == 0)
+        {
+            <p class="small text-muted">No family members listed.</p>
+            return;
+        }
+        <table class="table table-sm table-bordered small mb-2">
+            <thead><tr><th>#</th><th>Sheet</th><th>Full Name</th><th>Relationship</th><th>Age</th><th>Occupation</th><th class="text-end">Monthly Income</th></tr></thead>
+            <tbody>
+                @for (var i = 0; i < items.Count; i++)
+                {
+                    <tr>
+                        <td>@(i + 1)</td>
+                        <td>@(i < 5 ? "Page 1" : "Page 2 (Cont.)")</td>
+                        <td>@items[i].Name</td>
+                        <td>@items[i].Relationship</td>
+                        <td>@(items[i].Age?.ToString() ?? "—")</td>
+                        <td>@items[i].Occupation</td>
+                        <td class="text-end">@Money(items[i].Income)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    };
+
+    private RenderFragment RenderAssistanceRows() => __builder =>
+    {
+        var items = Intake.AssistanceEntries.Where(a => !string.IsNullOrWhiteSpace(a.Purpose) || a.Amount is not null || !string.IsNullOrWhiteSpace(a.FundSource) || a.FundSourceIsOther).ToList();
+        if (items.Count == 0) return;
+        <table class="table table-sm table-bordered small mb-2">
+            <thead><tr><th>#</th><th>Purpose of Assistance</th><th class="text-end">Amount (PHP)</th><th>Fund Source</th></tr></thead>
+            <tbody>
+                @for (var i = 0; i < items.Count; i++)
+                {
+                    <tr>
+                        <td>@(i + 1)</td>
+                        <td>@Val(items[i].Purpose)</td>
+                        <td class="text-end">@Money(items[i].Amount)</td>
+                        <td>@(string.IsNullOrWhiteSpace(items[i].FundSource) ? (items[i].FundSourceIsOther ? "Others (unspecified)" : "—") : items[i].FundSource)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    };
+
+    private static string Val(string? s) => string.IsNullOrWhiteSpace(s) ? "—" : s;
+    private static string Money(decimal? v) => v is null ? "—" : $"PHP {v.Value:N2}";
+    private static string YesNo(bool? v) => v is null ? "—" : (v.Value ? "Yes" : "No");
+    private static string FullName(string f, string m, string l, string ext) =>
+        string.Join(" ", new[] { f, m, l, ext }.Where(x => !string.IsNullOrWhiteSpace(x)));
+    private static string FormatAddress(string st, string brgy, string city, string prov, string reg) =>
+        string.Join(", ", new[] { st, brgy, city, prov, reg }.Where(x => !string.IsNullOrWhiteSpace(x))) is { Length: > 0 } res ? res : "—";
+    private static string AddressDisplay(string complete, string st, string brgy, string city, string prov, string reg) =>
+        !string.IsNullOrWhiteSpace(complete) ? complete : FormatAddress(st, brgy, city, prov, reg);
+
+    private string RequestedModes()
+    {
+        var list = new List<string>();
+        if (Intake.Purpose.OutrightCash) list.Add("Outright Cash");
+        if (Intake.Purpose.GuaranteeLetter) list.Add("Guarantee Letter");
+        if (Intake.Purpose.MaterialAssistance) list.Add("Material Assistance");
+        if (Intake.Purpose.PsychosocialSupport) list.Add("Psychosocial Support");
+        if (Intake.Purpose.ReferralService) list.Add("Referral Service");
+        return list.Count == 0 ? "—" : string.Join(", ", list);
+    }
+
+    private string ActiveCrisisLabels()
+    {
+        var list = new List<string>();
+        if (Intake.Crisis.Hospitalization) list.Add("Hospitalization");
+        if (Intake.Crisis.Death) list.Add("Death of family member");
+        if (Intake.Crisis.CatastrophicIllness) list.Add("Catastrophic event");
+        if (Intake.Crisis.Disablement) list.Add("Disablement");
+        if (Intake.Crisis.LossOfLivelihood) list.Add("Loss of livelihood");
+        if (Intake.Crisis.CrisisOther && !string.IsNullOrWhiteSpace(Intake.Crisis.OtherDetails)) list.Add($"Others: {Intake.Crisis.OtherDetails}");
+        return list.Count == 0 ? "None" : string.Join(", ", list);
+    }
+
+    private string ExternalLabels()
+    {
+        if (Intake.External.NotApplicable) return "Not applicable";
+        var list = new List<string>();
+        if (Intake.External.PhilHealth) list.Add("PhilHealth");
+        if (Intake.External.HealthCard) list.Add("Health Card");
+        if (Intake.External.GuaranteeLetter) list.Add("Guarantee letter");
+        if (Intake.External.MedicalSocialService) list.Add("MSS discount");
+        if (Intake.External.SeniorCitizenBenefits) list.Add("Senior citizen discount");
+        if (Intake.External.PwdBenefits) list.Add("PWD discount");
+        if (Intake.External.ExternalOther && !string.IsNullOrWhiteSpace(Intake.External.Other)) list.Add($"Others: {Intake.External.Other}");
+        return list.Count == 0 ? "—" : string.Join(", ", list);
+    }
+
+    private string AssistanceTypesSummary()
+    {
+        var list = new List<string>();
+        if (Intake.Plan.MedicalAssistance) list.Add("Medical");
+        if (Intake.Plan.FuneralAssistance) list.Add("Funeral");
+        if (Intake.Plan.TransportationAssistance) list.Add("Transportation");
+        if (Intake.Plan.EducationalAssistance) list.Add("Educational");
+        if (Intake.Plan.FoodAssistance) list.Add("Food Assistance");
+        if (Intake.Plan.CashRelief) list.Add("Cash Relief");
+        if (Intake.Plan.FoodPacks) list.Add("Family Food Packs");
+        if (Intake.Plan.OtherFoodItems) list.Add($"Other Food Items ({Intake.Plan.OtherFoodAssistance})");
+        if (Intake.Plan.HygieneKits) list.Add("Hygiene & Sleeping Kits");
+        if (Intake.Plan.AssistiveDevices) list.Add("Assistive Devices & Technologies");
+        if (Intake.Plan.RiceAssistance) list.Add("Rice");
+        if (Intake.Plan.PsychologicalFirstAid) list.Add("PFA");
+        if (Intake.Plan.Counseling) list.Add("Social Work Counseling");
+        if (Intake.Plan.OnwardReferral) list.Add("Referral");
+        return list.Count == 0 ? "—" : string.Join(", ", list);
+    }
+}

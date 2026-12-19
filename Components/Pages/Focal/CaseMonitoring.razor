@@ -1,0 +1,245 @@
+@page "/focal/cases"
+@inject ClientService Clients
+@inject ISessionContext Session
+@inject BreadcrumbService Breadcrumbs
+@inject NavigationManager Nav
+
+<AccessGuard RequiredRole="UserRole.FocalPerson">
+    <PageTitle>Case Monitoring — UNA</PageTitle>
+
+    <div class="una-page-header">
+        <div>
+            <h1 class="una-page-title">Case Monitoring</h1>
+            <p class="una-page-subtitle">Working caseload authorized for @(Session.CurrentUser?.Name ?? "").</p>
+        </div>
+        <a href="/focal/new-client" class="btn btn-una-crimson">+ New Client</a>
+    </div>
+
+    <div class="una-card una-card--accent">
+        <div class="una-card__body pb-2">
+            <div class="una-filters">
+                <div class="una-filter-field" style="flex:2 1 240px;">
+                    <label for="cm-search">Search PCN, client name, or concern</label>
+                    <input id="cm-search"
+                           type="search"
+                           class="form-control"
+                           placeholder="Type to search…"
+                           value="@_search"
+                           @oninput="OnSearchInput" />
+                </div>
+                <div class="una-filter-field">
+                    <label for="cm-status">Case Status</label>
+                    <select id="cm-status" class="form-select" value="@_statusFilter" @onchange="OnStatusChanged">
+                        <option value="">All Statuses</option>
+                        @foreach (var s in EnumLabels.AllStatuses)
+                        {
+                            <option value="@s">@s.Label()</option>
+                        }
+                    </select>
+                </div>
+                <div class="una-filter-field">
+                    <label for="cm-intake-status">Intake Status</label>
+                    <select id="cm-intake-status" class="form-select" value="@_intakeStatusFilter" @onchange="OnIntakeStatusChanged">
+                        <option value="">All Intake States</option>
+                        @foreach (var ist in Enum.GetValues<IntakeWorkflowStatus>())
+                        {
+                            <option value="@ist">@ist.Label()</option>
+                        }
+                    </select>
+                </div>
+                <div class="una-filter-field">
+                    <label for="cm-sector">Sector</label>
+                    <select id="cm-sector" class="form-select" value="@_sectorFilter" @onchange="OnSectorChanged">
+                        <option value="">All Sectors</option>
+                        @foreach (var opt in SectorCatalog.AssignableOptions)
+                        {
+                            <option value="@opt.StorageValue">@opt.DisplayLabel</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <button type="button" class="btn btn-outline-secondary" @onclick="ClearFiltersAsync">Clear Filters</button>
+                </div>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center mb-2 small text-muted">
+                <span>Matching cases: <strong>@(_page?.Info.TotalRecords ?? 0)</strong></span>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <div class="alert alert-danger mx-3" role="alert">@_error</div>
+        }
+        else if (_page is null)
+        {
+            <p class="p-3 text-muted mb-0">Loading caseload…</p>
+        }
+        else if (_page.Items.Count == 0)
+        {
+            <div class="p-3">
+                <div class="una-empty" role="status">
+                    No cases match the current filters.
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="una-table-wrap">
+                <table class="una-table">
+                    <thead>
+                        <tr>
+                            <th>PCN</th>
+                            <th>Client Name</th>
+                            <th>Sector</th>
+                            <th>Concern</th>
+                            <th>Status</th>
+                            <th>Latest Intake</th>
+                            <th>Date Registered</th>
+                            <th>Assigned Focal</th>
+                            <th class="text-end">Hours</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in _page.Items)
+                        {
+                            var id = c.Id;
+                            <tr class="una-row-link"
+                                tabindex="0"
+                                role="button"
+                                aria-label="Open case for @c.DisplayName"
+                                @onclick="() => OpenCase(id)"
+                                @onkeydown="(e) => OnRowKeyDown(e, id)">
+                                <td class="text-nowrap fw-semibold">@(string.IsNullOrWhiteSpace(c.Pcn) ? "—" : c.Pcn)</td>
+                                <td class="fw-semibold" style="color:var(--una-navy);">@c.DisplayName</td>
+                                <td>@c.Sector</td>
+                                <td>@c.Concern</td>
+                                <td><StatusBadge Case="c.EffectiveStatus" /></td>
+                                <td>
+                                    @if (c.LatestIntakeStatus is { } iv)
+                                    {
+                                        <StatusBadge Intake="iv" />
+                                        @if (c.VisitCount > 1)
+                                        {
+                                            <span class="badge text-bg-light border ms-1">@c.VisitCount visits</span>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <span class="small text-muted">No Visit</span>
+                                    }
+                                </td>
+                                <td class="text-nowrap">@DateDisplay.Date(c.RegisteredDate)</td>
+                                <td>@c.AssignedFocalPersonName</td>
+                                <td class="text-end">@c.ServiceHours.ToString("0.##")</td>
+                                <td @onclick:stopPropagation="true">
+                                    <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => OpenCase(id)">
+                                        Open Case
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <PaginationBar Info="@(_page?.Info ?? new PageInfo(1, Paging.ManagementPageSize, 0))"
+                       AlwaysVisible="true"
+                       AriaLabel="Case monitoring pagination"
+                       OnPageChanged="OnPageChangedAsync" />
+    </div>
+</AccessGuard>
+
+@code {
+    private string _search = "";
+    private string _statusFilter = "";
+    private string _intakeStatusFilter = "";
+    private string _sectorFilter = "";
+    private int _currentPage = 1;
+    private PagedResult<ClientSummary>? _page;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Breadcrumbs.SetForRole(UserRole.FocalPerson, new BreadcrumbItem("Case Monitoring", null));
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        CaseStatus? status = Enum.TryParse<CaseStatus>(_statusFilter, out var st) ? st : null;
+        IntakeWorkflowStatus? intakeStatus = Enum.TryParse<IntakeWorkflowStatus>(_intakeStatusFilter, out var ist) ? ist : null;
+        var res = await Clients.ListAsync(new ClientQuery
+        {
+            Search = _search,
+            Status = status,
+            IntakeStatus = intakeStatus,
+            Sector = string.IsNullOrWhiteSpace(_sectorFilter) ? null : _sectorFilter,
+            Page = _currentPage,
+            PageSize = Paging.ManagementPageSize
+        });
+        if (!res.Success) _error = res.Message;
+        else
+        {
+            _page = res.Value;
+            _currentPage = _page!.Info.Page; // stays clamped
+        }
+    }
+
+    private Task OnSearchInput(ChangeEventArgs e)
+    {
+        _search = e.Value?.ToString() ?? "";
+        _currentPage = 1;
+        return LoadAsync();
+    }
+
+    private Task OnStatusChanged(ChangeEventArgs e)
+    {
+        _statusFilter = e.Value?.ToString() ?? "";
+        _currentPage = 1;
+        return LoadAsync();
+    }
+
+    private Task OnIntakeStatusChanged(ChangeEventArgs e)
+    {
+        _intakeStatusFilter = e.Value?.ToString() ?? "";
+        _currentPage = 1;
+        return LoadAsync();
+    }
+
+    private Task OnSectorChanged(ChangeEventArgs e)
+    {
+        _sectorFilter = e.Value?.ToString() ?? "";
+        _currentPage = 1;
+        return LoadAsync();
+    }
+
+    private Task ClearFiltersAsync()
+    {
+        _search = "";
+        _statusFilter = "";
+        _intakeStatusFilter = "";
+        _sectorFilter = "";
+        _currentPage = 1;
+        return LoadAsync();
+    }
+
+    private Task OnPageChangedAsync(int page)
+    {
+        _currentPage = page;
+        return LoadAsync();
+    }
+
+    private void OpenCase(string id)
+    {
+        Session.SelectedClientId = id;
+        Nav.NavigateTo($"/focal/cases/{id}");
+    }
+
+    private void OnRowKeyDown(KeyboardEventArgs e, string id)
+    {
+        if (e.Key is "Enter" or " ") OpenCase(id);
+    }
+}

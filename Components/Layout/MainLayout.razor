@@ -1,0 +1,179 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject ISessionContext Session
+@inject AuthService Auth
+@inject BreadcrumbService Breadcrumbs
+@inject NavigationManager Nav
+
+@if (Session.CurrentUser is not { } user)
+{
+    <main>
+        @Body
+    </main>
+}
+else
+{
+    <div class="una-shell">
+        <aside class="una-sidebar" aria-label="Application navigation">
+            <div class="una-brand">
+                <div class="una-brand__top">
+                    <div class="una-brand__logo">
+                        <img src="/image/Logos/Logo1.png" alt="UNA — DSWD CBSS Logo" />
+                    </div>
+                    <div class="una-brand__text">
+                        <div class="una-brand__title-row">
+                            <p class="una-brand__title">UNA</p>
+                            <span class="una-brand__badge">DSWD CBSS</span>
+                        </div>
+                        <p class="una-brand__sub">Unified Network Assistance</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="una-brand-tricolor" aria-hidden="true">
+                <span style="background:#0038A8;"></span>
+                <span style="background:#CE1126;"></span>
+                <span style="background:#FCD116;"></span>
+            </div>
+
+            <NavMenu />
+
+            <div class="una-sidebar__footer">
+                <div class="una-user-card">
+                    <div class="una-user-avatar" aria-hidden="true">@Initials(user.Name)</div>
+                    <div class="una-user-meta">
+                        <div class="una-user-name">@user.Name</div>
+                        <div class="una-user-role">
+                            <span>@user.Role.Label()</span>
+                            @if (!string.IsNullOrWhiteSpace(user.Sector))
+                            {
+                                <span class="una-user-sector">@user.Sector</span>
+                            }
+                        </div>
+                    </div>
+                </div>
+                @if (user.Role == UserRole.FocalPerson && !user.RequiresPasswordChange)
+                {
+                    <a href="/focal/change-password" class="btn btn-outline-light btn-sm w-100 mb-2">
+                        Change Password
+                    </a>
+                }
+                <button type="button" class="btn btn-outline-light btn-sm w-100 una-logout-btn" @onclick="RequestLogout">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <path fill-rule="evenodd" d="M10 12.5a.5.5 0 0 1-.5.5h-8a.5.5 0 0 1-.5-.5v-9a.5.5 0 0 1 .5-.5h8a.5.5 0 0 1 .5.5v2a.5.5 0 0 0 1 0v-2A1.5 1.5 0 0 0 9.5 2h-8A1.5 1.5 0 0 0 0 3.5v9A1.5 1.5 0 0 0 1.5 14h8a1.5 1.5 0 0 0 1.5-1.5v-2a.5.5 0 0 0-1 0v2z"/>
+                        <path fill-rule="evenodd" d="M15.854 8.354a.5.5 0 0 0 0-.708l-3-3a.5.5 0 0 0-.708.708L14.293 7.5H5.5a.5.5 0 0 0 0 1h8.793l-2.147 2.146a.5.5 0 0 0 .708.708l3-3z"/>
+                    </svg>
+                    <span>Log out</span>
+                </button>
+            </div>
+        </aside>
+
+        <div class="una-main">
+            <header class="una-topbar">
+                <nav aria-label="Breadcrumb">
+                    <ol class="una-breadcrumb">
+                        @for (var i = 0; i < Breadcrumbs.Items.Count; i++)
+                        {
+                            var item = Breadcrumbs.Items[i];
+                            var isLast = i == Breadcrumbs.Items.Count - 1;
+                            if (i > 0)
+                            {
+                                <li class="una-breadcrumb__sep" aria-hidden="true">/</li>
+                            }
+                            <li>
+                                @if (!isLast && !string.IsNullOrWhiteSpace(item.Href))
+                                {
+                                    <a href="@item.Href">@item.Label</a>
+                                }
+                                else
+                                {
+                                    <span class="una-breadcrumb__current" aria-current="@(isLast ? "page" : null)">@item.Label</span>
+                                }
+                            </li>
+                        }
+                    </ol>
+                </nav>
+
+                <div class="d-flex align-items-center gap-2">
+                    <span class="badge text-bg-light border">@user.Role.Label()</span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="RequestLogout">
+                        Log out
+                    </button>
+                </div>
+            </header>
+
+            <main class="una-content">
+                @Body
+            </main>
+        </div>
+    </div>
+
+    <UnaModal @bind-IsOpen="_logoutConfirmOpen" Title="Confirm Log Out" Size="sm" DisableClose="_loggingOut">
+        <ChildContent>
+            <p class="mb-0">Are you sure you want to log out of your UNA session?</p>
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" disabled="@_loggingOut" @onclick="CancelLogout">
+                No
+            </button>
+            <button type="button" class="btn btn-una-crimson" disabled="@_loggingOut" @onclick="ConfirmLogoutAsync">
+                @(_loggingOut ? "Logging out…" : "Yes")
+            </button>
+        </Footer>
+    </UnaModal>
+}
+
+@code {
+    private bool _logoutConfirmOpen;
+    private bool _loggingOut;
+
+    protected override void OnInitialized()
+    {
+        Session.Changed += OnChanged;
+        Breadcrumbs.Changed += OnChanged;
+        Nav.LocationChanged += OnLocationChanged;
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+        => InvokeAsync(StateHasChanged);
+
+    private void RequestLogout() => _logoutConfirmOpen = true;
+
+    private static string Initials(string? name)
+    {
+        var parts = (name ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return "U";
+        if (parts.Length == 1) return char.ToUpperInvariant(parts[0][0]).ToString();
+        return $"{char.ToUpperInvariant(parts[0][0])}{char.ToUpperInvariant(parts[^1][0])}";
+    }
+
+    private void CancelLogout()
+    {
+        if (!_loggingOut) _logoutConfirmOpen = false;
+    }
+
+    private async Task ConfirmLogoutAsync()
+    {
+        if (_loggingOut) return;
+        _loggingOut = true;
+        try
+        {
+            _logoutConfirmOpen = false;
+            await Auth.LogoutAsync();
+            Breadcrumbs.Set();
+            Nav.NavigateTo("/login", replace: true);
+        }
+        finally
+        {
+            _loggingOut = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        Session.Changed -= OnChanged;
+        Breadcrumbs.Changed -= OnChanged;
+        Nav.LocationChanged -= OnLocationChanged;
+    }
+}

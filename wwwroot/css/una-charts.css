@@ -1,0 +1,68 @@
+/* UNA chart component styles (DSWD navy #0B2A5B / crimson #C8102E) */
+.una-chart {
+    margin: 0;
+    padding: 1rem;
+    background: #fff;
+    border: 1px solid #E2E8F0;
+    border-top: 3px solid #C8102E;
+    border-radius: .5rem;
+    min-width: 0;
+}
+
+.una-chart__title {
+    color: #0B2A5B;
+    font-weight: 600;
+    font-size: 1rem;
+    margin-bottom: .75rem;
+}
+
+.una-chart__canvas {
+    position: relative;   /* required for Chart.js responsive sizing */
+    width: 100%;
+    min-width: 0;
+}
+
+.una-chart__empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: #475569;
+    background: #F8FAFC;
+    border: 1px dashed #CBD5E1;
+    border-radius: .375rem;
+    padding: 1rem;
+}
+
+.una-chart__alt {
+    margin-top: .75rem;
+    font-size: .875rem;
+}
+
+.una-chart__alt summary {
+    cursor: pointer;
+    color: #0B2A5B;
+    border-radius: .25rem;
+}
+
+.una-chart__alt summary:focus-visible {
+    outline: 3px solid #2E6DB4;
+    outline-offset: 2px;
+}
+
+.una-chart__table {
+    width: 100%;
+    margin-top: .5rem;
+    border-collapse: collapse;
+}
+
+.una-chart__table th,
+.una-chart__table td {
+    padding: .25rem .5rem;
+    border-bottom: 1px solid #E2E8F0;
+    text-align: left;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .una-chart * { transition: none !important; animation: none !important; }
+}

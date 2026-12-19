@@ -1,0 +1,1136 @@
+@page "/focal/cases/{Id}"
+@inject ClientService Clients
+@inject CaseService Cases
+@inject IntakeService Intakes
+@inject ReferralService Referrals
+@inject IClock Clock
+@inject ISessionContext Session
+@inject BreadcrumbService Breadcrumbs
+@inject NavigationManager Nav
+
+<AccessGuard RequiredRole="UserRole.FocalPerson">
+    <PageTitle>@(_client?.DisplayName ?? "Case Details") — UNA</PageTitle>
+
+    @if (!string.IsNullOrWhiteSpace(_loadError))
+    {
+        <div class="alert alert-danger" role="alert">@_loadError</div>
+        <a href="/focal/cases" class="btn btn-outline-secondary">Back to Case Monitoring</a>
+    }
+    else if (_client is null)
+    {
+        <p class="text-muted">Loading case details…</p>
+    }
+    else
+    {
+        <div class="una-page-header">
+            <div>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <h1 class="una-page-title">@_client.DisplayName</h1>
+                    <StatusBadge Case="_client.EffectiveStatus" />
+                    @if (_client.LatestIntakeStatus is { } latestSt)
+                    {
+                        <StatusBadge Intake="latestSt" />
+                    }
+                </div>
+                <p class="una-page-subtitle">
+                    PCN: @(string.IsNullOrWhiteSpace(_client.Pcn) ? "—" : _client.Pcn) &middot; @_client.Sector &middot; Registered @DateDisplay.Date(_client.RegisteredDate) &middot; Visits: @_client.VisitCount
+                </p>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2">
+                <a href="/focal/cases" class="btn btn-outline-secondary">Back to Caseload</a>
+                <a href="/focal/cases/@Id/documents" class="btn btn-outline-primary">
+                    Document Checklist (@_client.DocumentsComplete/@_client.DocumentsTotal)
+                </a>
+                @if (_client.EffectiveStatus != CaseStatus.PendingDocuments)
+                {
+                    <a href="/focal/cases/@Id/intake" class="btn btn-outline-primary">
+                        Intake Interview (@(_client.IntakeCompleted ? "Completed" : "In Progress"))
+                    </a>
+                }
+                @if (_client.Status != CaseStatus.Closed && _client.IntakeCompleted && _client.DocumentsTotal > 0 && _client.DocumentsComplete == _client.DocumentsTotal)
+                {
+                    <button type="button" class="btn btn-outline-success" disabled="@_busy" @onclick="StartReturningVisitAsync">
+                        Start Returning Visit
+                    </button>
+                }
+                @if (NextUnreferredVisit is { } unrefVisit && _client.Status != CaseStatus.Closed && _client.DocumentsTotal > 0 && _client.DocumentsComplete == _client.DocumentsTotal)
+                {
+                    <a href="/focal/cases/@Id/referral?intakeId=@unrefVisit.IntakeId" class="btn btn-una-primary">
+                        Create Referral
+                    </a>
+                }
+                @if (_client.Status == CaseStatus.ReadyForIntake && Intakes.Config.AllowDirectAssistanceWithoutReferral && _client.Visits.Any(v => v.IntakeStatus != IntakeWorkflowStatus.Draft && !v.HasOnwardReferral))
+                {
+                    <button type="button" class="btn btn-una-primary" disabled="@_busy" @onclick="() => AdvanceAsync(CaseStatus.InProgress)">
+                        Start Direct Assistance (In Progress)
+                    </button>
+                }
+                @if (CaseRules.NextDirectStatus(_client.Status) is { } nextStatus)
+                {
+                    <button type="button" class="btn btn-una-primary" disabled="@_busy" @onclick="() => AdvanceAsync(nextStatus)">
+                        Move to @nextStatus.Label()
+                    </button>
+                }
+                @if (CaseRules.CanClose(_client.Status))
+                {
+                    <button type="button" class="btn btn-una-crimson" disabled="@_busy" @onclick="() => _showCloseModal = true">
+                        Close Case
+                    </button>
+                }
+            </div>
+        </div>
+
+        @if (_client.Status == CaseStatus.ReadyForIntake && _client.HasSubmittedIntake)
+        {
+            <div class="alert alert-light border py-2 mb-3 small" role="status">
+                <strong>Workflow Status:</strong>
+                Intake has been submitted (<strong>@_client.LatestIntakeStatus?.Label()</strong>).
+                @if (_client.Visits.Any(v => v.HasOnwardReferral && !v.HasFormalReferral))
+                {
+                    <span> Proceed to <a href="/focal/cases/@Id/referral" class="fw-semibold">Create Referral</a> using Step 6 details.</span>
+                }
+                else if (!Intakes.Config.AllowDirectAssistanceWithoutReferral)
+                {
+                    <span> Direct assistance without external referral requires formal CBSS confirmation before moving directly to In Progress; do not create fictional referrals.</span>
+                }
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_feedback))
+        {
+            <div class="alert @(_feedbackIsError ? "alert-danger" : "alert-success")" role="status">
+                @_feedback
+            </div>
+        }
+
+        <div class="row g-3">
+            <!-- Client Overview -->
+            <div class="col-lg-6">
+                <div class="una-card una-card--accent h-100">
+                    <div class="una-card__header justify-content-between">
+                        <h2 class="una-card__title">Client Information</h2>
+                        <button type="button"
+                                class="btn btn-sm btn-outline-primary"
+                                disabled="@(_busy || _client.Status == CaseStatus.Closed)"
+                                @onclick="OpenProfileModal">
+                            Edit Client Profile
+                        </button>
+                    </div>
+                    <div class="una-card__body">
+                        <dl class="row mb-0">
+                            <dt class="col-sm-4">Full Name</dt><dd class="col-sm-8 fw-semibold">@_client.DisplayName</dd>
+                            <dt class="col-sm-4">PCN</dt><dd class="col-sm-8">@(string.IsNullOrWhiteSpace(_client.Pcn) ? "—" : _client.Pcn)</dd>
+                            <dt class="col-sm-4">Birthdate / Age</dt><dd class="col-sm-8">@(_client.BirthdateUnknown ? "Unknown" : DateDisplay.Date(_client.DateOfBirth)) &middot; Age @_client.Age &middot; @_client.Sex</dd>
+                            <dt class="col-sm-4">Civil Status</dt><dd class="col-sm-8">@_client.CivilStatus</dd>
+                            <dt class="col-sm-4">Contact</dt><dd class="col-sm-8">@_client.ContactNumber</dd>
+                            <dt class="col-sm-4">Address</dt><dd class="col-sm-8">@_client.Address</dd>
+                            @if (!string.IsNullOrWhiteSpace(_client.RepresentativeName))
+                            {
+                                <dt class="col-sm-4">Representative</dt><dd class="col-sm-8">@_client.RepresentativeName</dd>
+                            }
+                            <dt class="col-sm-4">Sector</dt><dd class="col-sm-8">@_client.Sector</dd>
+                            <dt class="col-sm-4">Presenting Concern</dt><dd class="col-sm-8">@_client.Concern</dd>
+                            <dt class="col-sm-4">Assigned Focal</dt><dd class="col-sm-8">@_client.AssignedFocalPersonName</dd>
+                            <dt class="col-sm-4">Confirmed Date</dt><dd class="col-sm-8">@DateDisplay.Date(_client.ConfirmedDate)</dd>
+                            <dt class="col-sm-4">Closed Date</dt><dd class="col-sm-8">@DateDisplay.Date(_client.ClosedDate)</dd>
+                        </dl>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Workflow Progress & Case Notes / Service Hours -->
+            <div class="col-lg-6">
+                <div class="una-card una-card--accent h-100">
+                    <div class="una-card__header">
+                        <h2 class="una-card__title">Case Notes &amp; Service Hours</h2>
+                    </div>
+                    <div class="una-card__body">
+                        <div class="mb-3">
+                            <div class="d-flex flex-wrap gap-2 small mb-2">
+                                <span class="badge text-bg-light border">Documents: @_client.DocumentsComplete/@_client.DocumentsTotal</span>
+                                <span class="badge text-bg-light border">Intake: @(_client.IntakeCompleted ? "Completed" : "Not Completed")</span>
+                                <span class="badge text-bg-light border">Referrals: @_client.Referrals.Count</span>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="case-notes" class="form-label fw-semibold">Case Notes</label>
+                            <textarea id="case-notes"
+                                      rows="4"
+                                      class="form-control"
+                                      @bind="_notesEdit"
+                                      disabled="@(_busy || _client.Status == CaseStatus.Closed)"></textarea>
+                            <div class="mt-2">
+                                <button type="button"
+                                        class="btn btn-sm btn-una-primary"
+                                        disabled="@(_busy || _client.Status == CaseStatus.Closed)"
+                                        @onclick="SaveNotesAsync">
+                                    Save Case Notes
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="service-hours" class="form-label fw-semibold">Service Hours</label>
+                            <div class="input-group" style="max-width:260px;">
+                                <input id="service-hours"
+                                       type="number"
+                                       step="0.25"
+                                       min="0"
+                                       class="form-control"
+                                       @bind="_hoursEdit"
+                                       disabled="@(_busy || _client.Status == CaseStatus.Closed)" />
+                                <button type="button"
+                                        class="btn btn-una-primary"
+                                        disabled="@(_busy || _client.Status == CaseStatus.Closed)"
+                                        @onclick="SaveHoursAsync">
+                                    Save Hours
+                                </button>
+                            </div>
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(_client.AccomplishmentRemarks))
+                        {
+                            <div class="p-2 rounded border bg-light small">
+                                <strong>Individual Accomplishment Remarks:</strong>
+                                <div class="mt-1">@_client.AccomplishmentRemarks</div>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <!-- Intake Visit History -->
+            <div class="col-12">
+                <div class="una-card una-card--accent">
+                    <div class="una-card__header justify-content-between flex-wrap gap-2">
+                        <div>
+                            <h2 class="una-card__title">Intake Visit History (@_client.Visits.Count)</h2>
+                            <div class="small text-muted">Ordered newest to oldest. Submitted and reviewed visits remain read-only historical records.</div>
+                        </div>
+                        @if (_client.Status != CaseStatus.Closed && _client.IntakeCompleted && _client.DocumentsTotal > 0 && _client.DocumentsComplete == _client.DocumentsTotal)
+                        {
+                            <button type="button" class="btn btn-sm btn-outline-success" disabled="@_busy" @onclick="StartReturningVisitAsync">
+                                + Start New Visit
+                            </button>
+                        }
+                    </div>
+                    @if (_client.Visits.Count == 0)
+                    {
+                        <div class="una-card__body"><p class="text-muted mb-0">No intake visits recorded yet.</p></div>
+                    }
+                    else
+                    {
+                        var pagedVisits = PagedVisitHistory;
+                        <div class="una-card__body pb-2">
+                            <div class="una-filters mb-0">
+                                <div class="una-filter-field">
+                                    <label for="case-visit-q">Search</label>
+                                    <input id="case-visit-q" class="form-control form-control-sm"
+                                           value="@_visitSearch" @oninput="OnVisitSearchChanged"
+                                           placeholder="Intake code, program, or purpose…" />
+                                </div>
+                                <div class="una-filter-field">
+                                    <label for="case-visit-status">Intake Status</label>
+                                    <select id="case-visit-status" class="form-select form-select-sm"
+                                            value="@_visitStatusFilter" @onchange="OnVisitStatusFilterChanged">
+                                        <option value="">All Statuses</option>
+                                        @foreach (var ist in Enum.GetValues<IntakeWorkflowStatus>())
+                                        {
+                                            <option value="@ist.ToString()">@ist.Label()</option>
+                                        }
+                                    </select>
+                                </div>
+                                <div>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ClearVisitFilters">Clear</button>
+                                </div>
+                            </div>
+                        </div>
+                        @if (pagedVisits.Items.Count == 0)
+                        {
+                            <div class="p-3"><div class="una-empty">No intake visits match the current filters.</div></div>
+                        }
+                        else
+                        {
+                            <div class="una-table-wrap">
+                                <table class="una-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Intake Code</th>
+                                            <th>Visit Date &amp; Time</th>
+                                            <th>Type / Program</th>
+                                            <th>Purpose &amp; Requested</th>
+                                            <th>Assigned Focal</th>
+                                            <th>Intake Status</th>
+                                            <th>Referral Status</th>
+                                            <th>Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var v in pagedVisits.Items)
+                                        {
+                                            <tr>
+                                                <td class="fw-semibold text-nowrap">@v.IntakeCode</td>
+                                                <td class="text-nowrap small">@DateDisplay.Date(v.VisitDate) &middot; @v.VisitTime</td>
+                                                <td class="small">
+                                                    <div>@v.ClientType</div>
+                                                    <div class="text-muted">@v.Program</div>
+                                                </td>
+                                                <td class="small">
+                                                    <div>@v.PurposeOfAssistance</div>
+                                                    <div class="text-muted">@(v.RequestedAmount is { } amt ? $"Requested: PHP {amt:N2}" : "No cash requested")</div>
+                                                    @if (!string.IsNullOrWhiteSpace(v.RecordedAssistanceSummary))
+                                                    {
+                                                        <div class="text-muted">Recorded: @v.RecordedAssistanceSummary</div>
+                                                    }
+                                                </td>
+                                                <td class="small">@v.AssignedFocalPersonName</td>
+                                                <td>
+                                                    <StatusBadge Intake="v.IntakeStatus" />
+                                                    @if (!string.IsNullOrWhiteSpace(v.ReviewedByName))
+                                                    {
+                                                        <div class="small text-muted mt-1">By @v.ReviewedByName</div>
+                                                    }
+                                                </td>
+                                                <td class="small">@v.ReferralStatus</td>
+                                                <td class="text-nowrap">
+                                                    <div class="d-flex flex-wrap gap-1">
+                                                        @if (v.IntakeStatus == IntakeWorkflowStatus.Draft && _client.Status != CaseStatus.Closed)
+                                                        {
+                                                            <a href="/focal/cases/@Id/intake/@v.IntakeId" class="btn btn-sm btn-una-primary">Resume Draft</a>
+                                                        }
+                                                        else
+                                                        {
+                                                            <a href="/focal/cases/@Id/intake/@v.IntakeId" class="btn btn-sm btn-outline-secondary">View Read-Only</a>
+                                                        }
+                                                        @if (v.IntakeStatus != IntakeWorkflowStatus.Draft && !v.HasFormalReferral && _client.Status != CaseStatus.Closed && _client.DocumentsTotal > 0 && _client.DocumentsComplete == _client.DocumentsTotal)
+                                                        {
+                                                            <a href="/focal/cases/@Id/referral?intakeId=@v.IntakeId" class="btn btn-sm btn-outline-primary">
+                                                                @(v.HasOnwardReferral ? "Create Prefilled Referral" : "Create Referral")
+                                                            </a>
+                                                        }
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                            <PaginationBar Info="pagedVisits.Info"
+                                           AlwaysVisible="true"
+                                           AriaLabel="Case visit history pagination"
+                                           OnPageChanged="p => _visitPage = p" />
+                        }
+                    }
+                </div>
+            </div>
+
+            <!-- Referrals -->
+            <div class="col-lg-6">
+                <div class="una-card">
+                    <div class="una-card__header">
+                        <h2 class="una-card__title">Referral Details (Chronological)</h2>
+                        @if (NextUnreferredVisit is { } refOpt && _client.Status != CaseStatus.Closed && _client.DocumentsTotal > 0 && _client.DocumentsComplete == _client.DocumentsTotal)
+                        {
+                            <a href="/focal/cases/@Id/referral?intakeId=@refOpt.IntakeId" class="btn btn-sm btn-una-primary">Create Referral</a>
+                        }
+                    </div>
+                    <div class="una-card__body">
+                        @if (_client.Referrals.Count == 0)
+                        {
+                            <p class="text-muted mb-0">
+                                @(_client.Status == CaseStatus.ReadyForIntake && !_client.IntakeCompleted
+                                    ? "Complete the intake interview to enable referral creation."
+                                    : "No formal referrals recorded yet.")
+                            </p>
+                        }
+                        else
+                        {
+                            @foreach (var r in _client.Referrals)
+                            {
+                                var refItem = r;
+                                <div class="border rounded p-2 mb-2 bg-light">
+                                    <div class="d-flex justify-content-between align-items-start gap-2">
+                                        <div>
+                                            <div class="fw-semibold" style="color:var(--una-navy);">@refItem.ReceivingOffice</div>
+                                            <div class="small text-muted">
+                                                Date: @DateDisplay.Date(refItem.ReferralDate) &middot; Created by @refItem.CreatedByName &middot;
+                                                <span class="badge text-bg-light border">
+                                                    @(string.IsNullOrWhiteSpace(refItem.IntakeCode) ? "Legacy / Unlinked Referral" : $"Visit {refItem.IntakeCode}")
+                                                </span>
+                                            </div>
+                                        </div>
+                                        @if (_client.Status != CaseStatus.Closed)
+                                        {
+                                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => OpenReferralEditModal(refItem)">
+                                                Edit
+                                            </button>
+                                        }
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(refItem.Notes))
+                                    {
+                                        <div class="mt-1 small">@refItem.Notes</div>
+                                    }
+                                </div>
+                            }
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <!-- Status History -->
+            <div class="col-lg-6">
+                <div class="una-card">
+                    <div class="una-card__header">
+                        <h2 class="una-card__title">Case Status History</h2>
+                    </div>
+                    @{
+                        var pagedHistory = PagedStatusHistory;
+                    }
+                    <div class="una-card__body pb-2">
+                        <div class="una-filters mb-0">
+                            <div class="una-filter-field">
+                                <label for="case-hist-q">Search</label>
+                                <input id="case-hist-q" class="form-control form-control-sm"
+                                       value="@_historySearch" @oninput="OnHistorySearchChanged"
+                                       placeholder="Status or staff name…" />
+                            </div>
+                            <div class="una-filter-field">
+                                <label for="case-hist-status">Status</label>
+                                <select id="case-hist-status" class="form-select form-select-sm"
+                                        value="@_historyStatus" @onchange="OnHistoryStatusChanged">
+                                    <option value="">All Statuses</option>
+                                    @foreach (var st in EnumLabels.AllStatuses)
+                                    {
+                                        <option value="@st.ToString()">@st.Label()</option>
+                                    }
+                                </select>
+                            </div>
+                            <div>
+                                <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ClearHistoryFilters">Clear</button>
+                            </div>
+                        </div>
+                    </div>
+                    @if (pagedHistory.Items.Count == 0)
+                    {
+                        <div class="p-3"><div class="una-empty">No status history entries match the current filters.</div></div>
+                    }
+                    else
+                    {
+                        <div class="una-table-wrap">
+                            <table class="una-table">
+                                <thead>
+                                    <tr>
+                                        <th>Transition</th>
+                                        <th>By</th>
+                                        <th>Timestamp</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var h in pagedHistory.Items)
+                                    {
+                                        <tr>
+                                            <td>
+                                                @if (h.From is { } from)
+                                                {
+                                                    <span>@from.Label() &rarr; </span>
+                                                }
+                                                <strong>@h.To.Label()</strong>
+                                            </td>
+                                            <td>@h.ChangedByName</td>
+                                            <td class="text-nowrap small">@DateDisplay.LocalDateTime(h.ChangedAt)</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                        <PaginationBar Info="pagedHistory.Info"
+                                       AlwaysVisible="true"
+                                       AriaLabel="Case status history pagination"
+                                       OnPageChanged="p => _historyPage = p" />
+                    }
+                </div>
+            </div>
+
+            <!-- Communication Log (Append-only) -->
+            <div class="col-12">
+                <div class="una-card">
+                    <div class="una-card__header">
+                        <h2 class="una-card__title">Communication History</h2>
+                        <span class="small text-muted">Chronological record (previous communications are preserved)</span>
+                    </div>
+                    <div class="una-card__body">
+                        <form class="row g-2 align-items-end mb-3 p-3 rounded border bg-light" @onsubmit="AddCommunicationAsync" @onsubmit:preventDefault>
+                            <div class="col-md-2">
+                                <label for="comm-date" class="form-label fw-semibold una-required">Date</label>
+                                <input id="comm-date" type="date" class="form-control" @bind="_commDate" />
+                            </div>
+                            <div class="col-md-2">
+                                <label for="comm-type" class="form-label fw-semibold una-required">Type</label>
+                                <select id="comm-type" class="form-select" @bind="_commType">
+                                    <option value="@CommunicationType.Call">Call</option>
+                                    <option value="@CommunicationType.Viber">Viber</option>
+                                    <option value="@CommunicationType.Telephone">Telephone</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="comm-notes" class="form-label fw-semibold una-required">Notes</label>
+                                <input id="comm-notes" class="form-control" @bind="_commNotes" placeholder="Summary of client contact…" />
+                            </div>
+                            <div class="col-md-2">
+                                <button type="submit" class="btn btn-una-primary w-100" disabled="@_busy">Add Entry</button>
+                            </div>
+                        </form>
+
+                        @if (_client.Communications.Count == 0)
+                        {
+                            <p class="text-muted mb-0">No communications recorded yet.</p>
+                        }
+                        else
+                        {
+                            var pagedComms = PagedCommunications;
+                            <div class="una-filters">
+                                <div class="una-filter-field">
+                                    <label for="case-comm-q">Search</label>
+                                    <input id="case-comm-q" class="form-control form-control-sm"
+                                           value="@_commSearch" @oninput="OnCommSearchChanged"
+                                           placeholder="Notes or recorded by…" />
+                                </div>
+                                <div class="una-filter-field">
+                                    <label for="case-comm-type">Type</label>
+                                    <select id="case-comm-type" class="form-select form-select-sm"
+                                            value="@_commTypeFilter" @onchange="OnCommTypeFilterChanged">
+                                        <option value="">All Types</option>
+                                        @foreach (var ct in Enum.GetValues<CommunicationType>())
+                                        {
+                                            <option value="@ct.ToString()">@ct.Label()</option>
+                                        }
+                                    </select>
+                                </div>
+                                <div>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ClearCommFilters">Clear</button>
+                                </div>
+                            </div>
+                            @if (pagedComms.Items.Count == 0)
+                            {
+                                <div class="una-empty">No communications match the current filters.</div>
+                            }
+                            else
+                            {
+                                <div class="una-table-wrap">
+                                    <table class="una-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Date</th>
+                                                <th>Type</th>
+                                                <th>Notes</th>
+                                                <th>Recorded By</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach (var m in pagedComms.Items)
+                                            {
+                                                <tr>
+                                                    <td class="text-nowrap">@DateDisplay.Date(m.Date)</td>
+                                                    <td><span class="badge text-bg-light border">@m.Type.Label()</span></td>
+                                                    <td>@m.Notes</td>
+                                                    <td>@m.RecordedByName</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <PaginationBar Info="pagedComms.Info"
+                                               AlwaysVisible="true"
+                                               AriaLabel="Communication history pagination"
+                                               OnPageChanged="p => _commPage = p" />
+                            }
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <UnaModal @bind-IsOpen="_showCloseModal"
+                  Title="Confirm Case Closure"
+                  Size="sm"
+                  CloseOnBackdrop="false"
+                  DisableClose="_busy">
+            <ChildContent>
+                <p>
+                    Are you sure you want to close the confirmed case for <strong>@_client.DisplayName</strong>?
+                </p>
+                <p class="small text-muted mb-0">
+                    Closing sets the status to <strong>Closed</strong>, records today's closed date, and opens Accomplishment Reporting. It will <strong>not</strong> automatically submit or approve a report.
+                </p>
+            </ChildContent>
+            <Footer>
+                <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="() => _showCloseModal = false">Cancel</button>
+                <button type="button" class="btn btn-una-crimson" disabled="@_busy" @onclick="ConfirmCloseAsync">
+                    @(_busy ? "Closing…" : "Confirm Close Case")
+                </button>
+            </Footer>
+        </UnaModal>
+
+        <UnaModal @bind-IsOpen="_showProfileModal"
+                  Title="Edit Verified Client Profile"
+                  Size="lg"
+                  CloseOnBackdrop="false"
+                  DisableClose="_busy">
+            <ChildContent>
+                @if (_profileErrors.Count > 0)
+                {
+                    <div class="alert alert-danger py-2 small" role="alert">
+                        <ul class="mb-0 ps-3">
+                            @foreach (var err in _profileErrors) { <li>@err</li> }
+                        </ul>
+                    </div>
+                }
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Program Client Number (PCN)</label>
+                        <input class="form-control" value="@(string.IsNullOrWhiteSpace(_profileEdit.Pcn) ? "Auto-generated on save" : _profileEdit.Pcn)" readonly disabled />
+                        <div class="form-text">Permanent Program Client Number cannot be altered.</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold una-required">Mobile Number</label>
+                        <input class="form-control" @bind="_profileEdit.ContactNumber" placeholder="09171234567 or +639171234567" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold una-required">First Name</label>
+                        <input class="form-control" @bind="_profileEdit.FirstName" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">Middle Name</label>
+                        <input class="form-control" @bind="_profileEdit.MiddleName" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold una-required">Last Name</label>
+                        <input class="form-control" @bind="_profileEdit.LastName" />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label fw-semibold">Extension</label>
+                        <input class="form-control" @bind="_profileEdit.Extension" placeholder="Jr., Sr." />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">Birthdate (MM/DD/YYYY)</label>
+                        <input type="date" class="form-control"
+                               disabled="@_profileEdit.BirthdateUnknown"
+                               value="@(_profileEdit.DateOfBirth?.ToString("yyyy-MM-dd") ?? "")"
+                               @onchange="OnProfileDobChanged" />
+                        <div class="form-check mt-1">
+                            <input id="prof-dob-unk" type="checkbox" class="form-check-input"
+                                   checked="@_profileEdit.BirthdateUnknown"
+                                   @onchange="OnProfileDobUnknownChanged" />
+                            <label for="prof-dob-unk" class="form-check-label small">Birthdate unknown</label>
+                        </div>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label fw-semibold una-required">@(_profileEdit.BirthdateUnknown ? "Reported Age" : "Age")</label>
+                        <input type="number" min="0" max="120" class="form-control"
+                               readonly="@(!_profileEdit.BirthdateUnknown && _profileEdit.DateOfBirth is not null)"
+                               @bind="_profileEdit.Age" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold una-required">Sex</label>
+                        <select class="form-select" @bind="_profileEdit.Sex">
+                            @foreach (var s in Lists.SexOptions) { <option value="@s">@s</option> }
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold una-required">Civil Status</label>
+                        <select class="form-select" @bind="_profileEdit.CivilStatus">
+                            @foreach (var cs in Lists.CivilStatuses) { <option value="@cs">@cs</option> }
+                        </select>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label fw-semibold una-required">Complete Address</label>
+                        <input class="form-control" value="@_profileEdit.Address" @onchange="OnProfileAddressChanged" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold">House No. &amp; Street</label>
+                        <input class="form-control form-control-sm" value="@_profileEdit.HouseNumberStreet" @onchange="e => OnProfileAddrPartChanged(() => _profileEdit.HouseNumberStreet = e.Value?.ToString() ?? string.Empty)" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold">Barangay</label>
+                        <input class="form-control form-control-sm" value="@_profileEdit.Barangay" @onchange="e => OnProfileAddrPartChanged(() => _profileEdit.Barangay = e.Value?.ToString() ?? string.Empty)" />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold">City</label>
+                        <input class="form-control form-control-sm" value="@_profileEdit.CityMunicipality" @onchange="e => OnProfileAddrPartChanged(() => _profileEdit.CityMunicipality = e.Value?.ToString() ?? string.Empty)" />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold">Province</label>
+                        <input class="form-control form-control-sm" value="@_profileEdit.ProvinceDistrict" @onchange="e => OnProfileAddrPartChanged(() => _profileEdit.ProvinceDistrict = e.Value?.ToString() ?? string.Empty)" />
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold">Region</label>
+                        <input class="form-control form-control-sm" value="@_profileEdit.Region" @onchange="e => OnProfileAddrPartChanged(() => _profileEdit.Region = e.Value?.ToString() ?? string.Empty)" />
+                    </div>
+                </div>
+            </ChildContent>
+            <Footer>
+                <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="() => _showProfileModal = false">Cancel</button>
+                <button type="button" class="btn btn-una-primary" disabled="@_busy" @onclick="SaveProfileAsync">
+                    @(_busy ? "Saving…" : "Save Profile Changes")
+                </button>
+            </Footer>
+        </UnaModal>
+
+        <UnaModal @bind-IsOpen="_showReferralEditModal"
+                  Title="Update Formal Referral"
+                  Size="md"
+                  CloseOnBackdrop="false"
+                  DisableClose="_busy">
+            <ChildContent>
+                @if (_refEditErrors.Count > 0)
+                {
+                    <div class="alert alert-danger py-2 small" role="alert">
+                        <ul class="mb-0 ps-3">
+                            @foreach (var err in _refEditErrors) { <li>@err</li> }
+                        </ul>
+                    </div>
+                }
+                <div class="mb-3">
+                    <label class="form-label fw-semibold una-required">Receiving Office</label>
+                    <input class="form-control" @bind="_refEditOffice" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold una-required">Referral Date</label>
+                    <input type="date" class="form-control" @bind="_refEditDate" />
+                </div>
+                <div>
+                    <label class="form-label fw-semibold">Referral Notes</label>
+                    <textarea rows="3" class="form-control" @bind="_refEditNotes"></textarea>
+                </div>
+            </ChildContent>
+            <Footer>
+                <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="() => _showReferralEditModal = false">Cancel</button>
+                <button type="button" class="btn btn-una-primary" disabled="@_busy" @onclick="SaveReferralEditAsync">
+                    @(_busy ? "Saving…" : "Save Referral Update")
+                </button>
+            </Footer>
+        </UnaModal>
+    }
+</AccessGuard>
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+
+    private ClientDetail? _client;
+    private string? _loadError;
+    private string? _feedback;
+    private bool _feedbackIsError;
+    private bool _busy;
+    private bool _showCloseModal;
+    private bool _showProfileModal;
+    private UpdateClientProfileRequest _profileEdit = new();
+    private List<string> _profileErrors = new();
+
+    private bool _showReferralEditModal;
+    private string _refEditId = "";
+    private string _refEditOffice = "";
+    private DateTime? _refEditDate;
+    private string _refEditNotes = "";
+    private List<string> _refEditErrors = new();
+
+    private string _visitSearch = "";
+    private string _visitStatusFilter = "";
+    private int _visitPage = 1;
+
+    private VisitHistoryItem? NextUnreferredVisit =>
+        _client?.Visits.FirstOrDefault(v => v.IntakeStatus != IntakeWorkflowStatus.Draft && !v.HasFormalReferral && v.HasOnwardReferral)
+        ?? _client?.Visits.FirstOrDefault(v => v.IntakeStatus != IntakeWorkflowStatus.Draft && !v.HasFormalReferral);
+
+    private IEnumerable<VisitHistoryItem> FilteredVisits
+    {
+        get
+        {
+            if (_client is null) return Enumerable.Empty<VisitHistoryItem>();
+            IEnumerable<VisitHistoryItem> q = _client.Visits;
+            if (!string.IsNullOrWhiteSpace(_visitSearch))
+            {
+                var term = _visitSearch.Trim();
+                q = q.Where(v =>
+                    v.IntakeCode.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    v.Program.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    v.PurposeOfAssistance.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    v.ReferralStatus.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    v.RecordedAssistanceSummary.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+            if (!string.IsNullOrWhiteSpace(_visitStatusFilter) && Enum.TryParse<IntakeWorkflowStatus>(_visitStatusFilter, out var st))
+                q = q.Where(v => v.IntakeStatus == st);
+            return q;
+        }
+    }
+
+    private PagedResult<VisitHistoryItem> PagedVisitHistory => Paging.Page(FilteredVisits, _visitPage, TablePageSize);
+
+    private void OnVisitSearchChanged(ChangeEventArgs e)
+    {
+        _visitSearch = e.Value?.ToString() ?? "";
+        _visitPage = 1;
+    }
+
+    private void OnVisitStatusFilterChanged(ChangeEventArgs e)
+    {
+        _visitStatusFilter = e.Value?.ToString() ?? "";
+        _visitPage = 1;
+    }
+
+    private void ClearVisitFilters()
+    {
+        _visitSearch = "";
+        _visitStatusFilter = "";
+        _visitPage = 1;
+    }
+
+    private const int TablePageSize = 12;
+    private string _loadedClientId = "";
+    private string _notesEdit = "";
+    private double? _hoursEdit;
+    private DateTime? _commDate;
+    private CommunicationType _commType = CommunicationType.Call;
+    private string _commNotes = "";
+
+    protected override void OnInitialized() => _commDate ??= Clock.Today;
+
+    private string _historySearch = "";
+    private string _historyStatus = "";
+    private int _historyPage = 1;
+
+    private string _commSearch = "";
+    private string _commTypeFilter = "";
+    private int _commPage = 1;
+
+    private IEnumerable<StatusHistoryRow> FilteredStatusHistory
+    {
+        get
+        {
+            if (_client is null) return Enumerable.Empty<StatusHistoryRow>();
+            IEnumerable<StatusHistoryRow> q = _client.StatusHistory;
+            if (!string.IsNullOrWhiteSpace(_historySearch))
+            {
+                var term = _historySearch.Trim();
+                q = q.Where(h =>
+                    (h.From?.Label().Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    h.To.Label().Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    h.ChangedByName.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+            if (!string.IsNullOrWhiteSpace(_historyStatus) && Enum.TryParse<CaseStatus>(_historyStatus, out var st))
+                q = q.Where(h => h.To == st || h.From == st);
+            return q;
+        }
+    }
+
+    private PagedResult<StatusHistoryRow> PagedStatusHistory => Paging.Page(FilteredStatusHistory, _historyPage, TablePageSize);
+
+    private IEnumerable<CommunicationRow> FilteredCommunications
+    {
+        get
+        {
+            if (_client is null) return Enumerable.Empty<CommunicationRow>();
+            IEnumerable<CommunicationRow> q = _client.Communications;
+            if (!string.IsNullOrWhiteSpace(_commSearch))
+            {
+                var term = _commSearch.Trim();
+                q = q.Where(m =>
+                    m.Notes.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    m.RecordedByName.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+            if (!string.IsNullOrWhiteSpace(_commTypeFilter) && Enum.TryParse<CommunicationType>(_commTypeFilter, out var ct))
+                q = q.Where(m => m.Type == ct);
+            return q;
+        }
+    }
+
+    private PagedResult<CommunicationRow> PagedCommunications => Paging.Page(FilteredCommunications, _commPage, TablePageSize);
+
+    private void OnHistorySearchChanged(ChangeEventArgs e)
+    {
+        _historySearch = e.Value?.ToString() ?? "";
+        _historyPage = 1;
+    }
+
+    private void OnHistoryStatusChanged(ChangeEventArgs e)
+    {
+        _historyStatus = e.Value?.ToString() ?? "";
+        _historyPage = 1;
+    }
+
+    private void ClearHistoryFilters()
+    {
+        _historySearch = "";
+        _historyStatus = "";
+        _historyPage = 1;
+    }
+
+    private void OnCommSearchChanged(ChangeEventArgs e)
+    {
+        _commSearch = e.Value?.ToString() ?? "";
+        _commPage = 1;
+    }
+
+    private void OnCommTypeFilterChanged(ChangeEventArgs e)
+    {
+        _commTypeFilter = e.Value?.ToString() ?? "";
+        _commPage = 1;
+    }
+
+    private void ClearCommFilters()
+    {
+        _commSearch = "";
+        _commTypeFilter = "";
+        _commPage = 1;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!string.Equals(_loadedClientId, Id, StringComparison.Ordinal))
+        {
+            _loadedClientId = Id;
+            ClearVisitFilters();
+            ClearHistoryFilters();
+            ClearCommFilters();
+        }
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var res = await Clients.GetAsync(Id);
+        if (!res.Success)
+        {
+            _loadError = res.Message;
+            Breadcrumbs.SetForRole(UserRole.FocalPerson, new BreadcrumbItem("Case Monitoring", "/focal/cases"), new BreadcrumbItem("Unavailable", null));
+            return;
+        }
+        _client = res.Value!;
+        Session.SelectedClientId = Id;
+        _notesEdit = _client.CaseNotes;
+        _hoursEdit = _client.ServiceHours;
+        Breadcrumbs.SetForRole(UserRole.FocalPerson,
+            new BreadcrumbItem("Case Monitoring", "/focal/cases"),
+            new BreadcrumbItem(_client.DisplayName, null));
+    }
+
+    private async Task SaveNotesAsync()
+    {
+        _busy = true; _feedback = null;
+        try
+        {
+            var res = await Clients.UpdateCaseNotesAsync(Id, _notesEdit);
+            _feedbackIsError = !res.Success;
+            _feedback = res.Success ? "Case notes saved." : res.Message;
+            if (res.Success) await LoadAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task SaveHoursAsync()
+    {
+        _busy = true; _feedback = null;
+        try
+        {
+            var res = await Clients.UpdateServiceHoursAsync(Id, _hoursEdit);
+            _feedbackIsError = !res.Success;
+            _feedback = res.Success ? "Service hours updated." : res.Message;
+            if (res.Success) await LoadAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task AddCommunicationAsync()
+    {
+        _busy = true; _feedback = null;
+        try
+        {
+            var res = await Clients.AddCommunicationAsync(Id, _commDate, _commType, _commNotes);
+            _feedbackIsError = !res.Success;
+            _feedback = res.Success ? "Communication recorded." : res.Message;
+            if (res.Success)
+            {
+                _commNotes = "";
+                await LoadAsync();
+            }
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task AdvanceAsync(CaseStatus target)
+    {
+        _busy = true; _feedback = null;
+        try
+        {
+            var res = await Cases.AdvanceAsync(Id, target);
+            _feedbackIsError = !res.Success;
+            _feedback = res.Success ? $"Case moved to {target.Label()}." : res.Message;
+            if (res.Success) await LoadAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ConfirmCloseAsync()
+    {
+        _busy = true; _feedback = null;
+        try
+        {
+            var res = await Cases.CloseAsync(Id);
+            if (!res.Success)
+            {
+                _feedbackIsError = true;
+                _feedback = res.Message;
+                _showCloseModal = false;
+                return;
+            }
+            _showCloseModal = false;
+            Session.SelectedReportPeriod = res.Value!.ReportPeriod;
+            Nav.NavigateTo(res.Value.NextRoute);
+        }
+        finally { _busy = false; }
+    }
+
+    private void OpenProfileModal()
+    {
+        if (_client is null) return;
+        _profileErrors.Clear();
+        _profileEdit = new UpdateClientProfileRequest
+        {
+            Pcn = _client.Pcn,
+            FirstName = _client.FirstName,
+            MiddleName = _client.MiddleName,
+            LastName = _client.LastName,
+            Extension = _client.Extension,
+            DateOfBirth = _client.DateOfBirth,
+            BirthdateUnknown = _client.BirthdateUnknown,
+            Age = _client.Age,
+            Sex = _client.Sex,
+            CivilStatus = _client.CivilStatus,
+            Address = _client.Address ?? "",
+            HouseNumberStreet = _client.HouseNumberStreet,
+            Barangay = _client.Barangay,
+            CityMunicipality = _client.CityMunicipality,
+            ProvinceDistrict = _client.ProvinceDistrict,
+            Region = _client.Region,
+            ContactNumber = _client.ContactNumber ?? ""
+        };
+        _showProfileModal = true;
+    }
+
+    private void OnProfileDobChanged(ChangeEventArgs e)
+    {
+        _profileEdit.DateOfBirth = DateTime.TryParse(e.Value?.ToString(), out var d) ? d.Date : null;
+        if (!_profileEdit.BirthdateUnknown && _profileEdit.DateOfBirth is { } dob && _client is not null)
+        {
+            var refDate = _client.RegisteredDate > Clock.Today ? Clock.Today.Date : _client.RegisteredDate.Date;
+            _profileEdit.Age = IntakeCalculations.CompletedYears(dob, refDate);
+        }
+    }
+
+    private void OnProfileDobUnknownChanged(ChangeEventArgs e)
+    {
+        _profileEdit.BirthdateUnknown = e.Value is bool b && b;
+        if (_profileEdit.BirthdateUnknown)
+            _profileEdit.DateOfBirth = null;
+        else if (_profileEdit.DateOfBirth is { } dob && _client is not null)
+        {
+            var refDate = _client.RegisteredDate > Clock.Today ? Clock.Today.Date : _client.RegisteredDate.Date;
+            _profileEdit.Age = IntakeCalculations.CompletedYears(dob, refDate);
+        }
+    }
+
+    private void OnProfileAddressChanged(ChangeEventArgs e)
+    {
+        var raw = Text.NormalizeSpaces(e.Value?.ToString());
+        _profileEdit.Address = raw;
+        var parsed = AddressHelper.Parse(raw);
+        _profileEdit.HouseNumberStreet = parsed.Street;
+        _profileEdit.Barangay = parsed.Barangay;
+        _profileEdit.CityMunicipality = parsed.City;
+        _profileEdit.ProvinceDistrict = parsed.Province;
+        _profileEdit.Region = parsed.Region;
+    }
+
+    private void OnProfileAddrPartChanged(Action assign)
+    {
+        assign();
+        _profileEdit.Address = AddressHelper.Compose(
+            _profileEdit.HouseNumberStreet,
+            _profileEdit.Barangay,
+            _profileEdit.CityMunicipality,
+            _profileEdit.ProvinceDistrict,
+            _profileEdit.Region);
+    }
+
+    private async Task SaveProfileAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _profileErrors.Clear();
+        try
+        {
+            var res = await Clients.UpdateProfileAsync(Id, _profileEdit);
+            if (!res.Success)
+            {
+                _profileErrors = res.Errors;
+                return;
+            }
+            _showProfileModal = false;
+            _feedbackIsError = false;
+            _feedback = "Verified client profile updated. Historical intake snapshots remain preserved.";
+            await LoadAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task StartReturningVisitAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _feedback = null;
+        try
+        {
+            var res = await Intakes.StartNewVisitForReturningClientAsync(Id);
+            if (!res.Success)
+            {
+                _feedbackIsError = true;
+                _feedback = res.Message;
+                return;
+            }
+            Nav.NavigateTo($"/focal/cases/{Id}/intake/{res.Value!.Id}");
+        }
+        finally { _busy = false; }
+    }
+
+    private void OpenReferralEditModal(ReferralRow r)
+    {
+        _refEditErrors.Clear();
+        _refEditId = r.Id;
+        _refEditOffice = r.ReceivingOffice;
+        _refEditDate = r.ReferralDate;
+        _refEditNotes = r.Notes;
+        _showReferralEditModal = true;
+    }
+
+    private async Task SaveReferralEditAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _refEditErrors.Clear();
+        try
+        {
+            var res = await Referrals.UpdateAsync(_refEditId, _refEditOffice, _refEditDate, _refEditNotes);
+            if (!res.Success)
+            {
+                _refEditErrors = res.Errors;
+                return;
+            }
+            _showReferralEditModal = false;
+            _feedbackIsError = false;
+            _feedback = "Referral record updated and logged in audit trail.";
+            await LoadAsync();
+        }
+        finally { _busy = false; }
+    }
+}

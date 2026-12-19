@@ -1,0 +1,317 @@
+@page "/focal"
+@inject DashboardService Dashboards
+@inject ISessionContext Session
+@inject BreadcrumbService Breadcrumbs
+@inject NavigationManager Nav
+
+<AccessGuard RequiredRole="UserRole.FocalPerson">
+    <PageTitle>Dashboard — UNA Focal Person</PageTitle>
+
+    <div class="una-page-header">
+        <div>
+            <h1 class="una-page-title">Focal Person Dashboard</h1>
+            <p class="una-page-subtitle">
+                Descriptive caseload overview for @(Session.CurrentUser?.Name ?? "")
+                @if (!string.IsNullOrWhiteSpace(Session.CurrentUser?.Sector))
+                {
+                    <span> &middot; Assigned Sector: <strong>@Session.CurrentUser.Sector</strong></span>
+                }
+            </p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="/focal/new-client" class="btn btn-una-crimson">+ New Client</a>
+            <a href="/focal/cases" class="btn btn-una-primary">Case Monitoring</a>
+            <a href="/focal/report" class="btn btn-outline-secondary">Accomplishment Report</a>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="alert alert-danger" role="alert">@_error</div>
+    }
+    else if (_data is null)
+    {
+        <p class="text-muted">Loading dashboard…</p>
+    }
+    else
+    {
+        <section aria-label="Caseload summary totals" class="una-kpi-grid">
+            <div class="una-kpi">
+                <div class="una-kpi__label">Total Permitted Caseload</div>
+                <div class="una-kpi__value">@_data.TotalClients</div>
+                <div class="una-kpi__note">
+                    <strong>@_data.DirectlyAssignedClients</strong> directly assigned &middot; <strong>@_data.AdditionalSectorClients</strong> additional sector record(s)
+                </div>
+            </div>
+            <div class="una-kpi una-kpi--warn">
+                <div class="una-kpi__label">Active Cases</div>
+                <div class="una-kpi__value">@_data.ActiveCases</div>
+                <div class="una-kpi__note">@_data.PendingDocuments awaiting documents</div>
+            </div>
+            <div class="una-kpi una-kpi--blue">
+                <div class="una-kpi__label">Intake Pipeline</div>
+                <div class="una-kpi__value">@_data.SubmittedIntakes / @_data.ReviewedIntakes</div>
+                <div class="una-kpi__note">Submitted / Reviewed &middot; @_data.PendingIntakes pending</div>
+            </div>
+            <div class="una-kpi una-kpi--success">
+                <div class="una-kpi__label">Completed Cases</div>
+                <div class="una-kpi__value">@_data.CompletedCases</div>
+                <div class="una-kpi__note">@_data.ConfirmedCases confirmed &middot; @_data.ClosedCases closed</div>
+            </div>
+            <div class="una-kpi una-kpi--crimson">
+                <div class="una-kpi__label">Total Service Hours</div>
+                <div class="una-kpi__value">@_data.TotalServiceHours.ToString("0.##")</div>
+            </div>
+        </section>
+
+        <section aria-label="Key caseload indicators" class="una-card una-card--accent mb-3">
+            <div class="una-card__header">
+                <h2 class="una-card__title">Key Caseload Indicators</h2>
+            </div>
+            <div class="una-card__body">
+                <div class="row g-3">
+                    @foreach (var ind in _data.Indicators)
+                    {
+                        <div class="col-6 col-md-4 col-lg">
+                            <div class="p-3 border rounded bg-light h-100">
+                                <div class="small text-muted fw-semibold">@ind.Label</div>
+                                <div class="fs-4 fw-bold" style="color:var(--una-navy);">@ind.Value</div>
+                                @if (!string.IsNullOrWhiteSpace(ind.Note))
+                                {
+                                    <div class="small text-muted">@ind.Note</div>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </section>
+
+        <section aria-label="Descriptive caseload charts" class="row g-3 mb-3">
+            <div class="col-lg-6">
+                <ChartCanvas Title="Monthly Client Volume"
+                             Spec="@ToSpec(ChartKind.Line, "Clients registered", _data.MonthlyVolume)"
+                             EmptyMessage="No client registrations recorded yet." />
+            </div>
+            <div class="col-lg-6">
+                <ChartCanvas Title="Case-Status Distribution"
+                             Spec="@ToSpec(ChartKind.Bar, "Clients", _data.StatusDistribution)"
+                             EmptyMessage="No cases recorded yet." />
+            </div>
+            <div class="col-lg-4">
+                <ChartCanvas Title="Sex Distribution"
+                             Spec="@ToSpec(ChartKind.Doughnut, "Clients", _data.SexDistribution)"
+                             EmptyMessage="No demographic data available." />
+            </div>
+            <div class="col-lg-4">
+                <ChartCanvas Title="Civil-Status Breakdown"
+                             Spec="@ToSpec(ChartKind.Bar, "Clients", _data.CivilStatus)"
+                             EmptyMessage="No civil-status data available." />
+            </div>
+            <div class="col-lg-4">
+                <ChartCanvas Title="Concern-Category Distribution"
+                             Spec="@ToSpec(ChartKind.Bar, "Clients", _data.ConcernDistribution, horizontal: true)"
+                             EmptyMessage="No presenting concerns recorded." />
+            </div>
+        </section>
+
+        <!-- Upcoming Follow-Ups -->
+        <div class="una-card una-card--accent mb-3">
+            <div class="una-card__header">
+                <h2 class="una-card__title">Upcoming Follow-Ups (Permitted Caseload)</h2>
+            </div>
+            @if (_data.UpcomingFollowUps.Count == 0)
+            {
+                <div class="p-3"><div class="una-empty">No active follow-ups remaining in your permitted caseload.</div></div>
+            }
+            else
+            {
+                var pagedFu = PagedFollowUps;
+                <div class="una-card__body pb-2">
+                    <div class="una-filters mb-0">
+                        <div class="una-filter-field">
+                            <label for="fu-q">Search</label>
+                            <input id="fu-q" class="form-control form-control-sm" value="@_fuSearch" @oninput="OnFuSearch" placeholder="Client name, PCN, or reason…" />
+                        </div>
+                        <div class="una-filter-field">
+                            <label for="fu-own">Caseload Ownership</label>
+                            <select id="fu-own" class="form-select form-select-sm" value="@_fuOwnership" @onchange="OnFuOwnership">
+                                <option value="">All Accessible</option>
+                                <option value="direct">Directly Assigned Only</option>
+                                <option value="sector">Additional Sector Records</option>
+                            </select>
+                        </div>
+                        <div>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ClearFuFilters">Clear</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="una-table-wrap">
+                    <table class="una-table">
+                        <thead><tr><th>Client</th><th>Ownership</th><th>Sector</th><th>Status</th><th>Last Contact</th><th>Next Action</th></tr></thead>
+                        <tbody>
+                            @foreach (var f in pagedFu.Items)
+                            {
+                                var cid = f.ClientId;
+                                <tr class="una-row-link" tabindex="0" role="button" @onclick="() => OpenCase(cid)">
+                                    <td class="fw-semibold" style="color:var(--una-navy);">
+                                        @f.ClientName
+                                        @if (!string.IsNullOrWhiteSpace(f.Pcn))
+                                        {
+                                            <span class="small text-muted ms-1">(PCN: @f.Pcn)</span>
+                                        }
+                                    </td>
+                                    <td><span class="badge @(f.IsDirectlyAssigned ? "text-bg-primary" : "text-bg-light border")">@(f.IsDirectlyAssigned ? "Direct Assignment" : "Permitted Sector")</span></td>
+                                    <td class="small">@f.Sector</td>
+                                    <td><StatusBadge Case="f.Status" /></td>
+                                    <td class="text-nowrap">@(f.LastContactDate is { } d ? DateDisplay.Date(d) : "No contact yet")</td>
+                                    <td class="small">@f.Reason</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <PaginationBar Info="pagedFu.Info" AlwaysVisible="true" AriaLabel="Upcoming follow-ups pagination" OnPageChanged="p => _fuPage = p" />
+            }
+        </div>
+
+        <!-- Recent Transactions (Permitted Caseload) -->
+        <div class="una-card">
+            <div class="una-card__header">
+                <h2 class="una-card__title">Recent Transactions (Authorized Records Only)</h2>
+            </div>
+            @if (_data.RecentTransactions.Count == 0)
+            {
+                <div class="p-3"><div class="una-empty">No recent transactions recorded yet.</div></div>
+            }
+            else
+            {
+                var pagedTx = PagedTransactions;
+                <div class="una-card__body pb-2">
+                    <div class="una-filters mb-0">
+                        <div class="una-filter-field">
+                            <label for="ftx-q">Search</label>
+                            <input id="ftx-q" class="form-control form-control-sm" value="@_txSearch" @oninput="OnTxSearch" placeholder="Client, type, or details…" />
+                        </div>
+                        <div class="una-filter-field">
+                            <label for="ftx-own">Caseload Ownership</label>
+                            <select id="ftx-own" class="form-select form-select-sm" value="@_txOwnership" @onchange="OnTxOwnership">
+                                <option value="">All Accessible</option>
+                                <option value="direct">Directly Assigned Only</option>
+                                <option value="sector">Additional Sector Records</option>
+                            </select>
+                        </div>
+                        <div>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ClearTxFilters">Clear</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="una-table-wrap">
+                    <table class="una-table">
+                        <thead><tr><th>Client</th><th>Ownership</th><th>Type</th><th>Details</th><th>Date</th></tr></thead>
+                        <tbody>
+                            @foreach (var t in pagedTx.Items)
+                            {
+                                var cid = t.ClientId;
+                                <tr class="una-row-link" tabindex="0" role="button" @onclick="() => OpenCase(cid)">
+                                    <td class="fw-semibold" style="color:var(--una-navy);">@t.ClientName</td>
+                                    <td><span class="badge @(t.IsDirectlyAssigned ? "text-bg-primary" : "text-bg-light border")">@(t.IsDirectlyAssigned ? "Direct Assignment" : "Permitted Sector")</span></td>
+                                    <td><span class="badge text-bg-light border">@t.TransactionType</span></td>
+                                    <td class="small">@t.Summary</td>
+                                    <td class="text-nowrap">@DateDisplay.Date(t.TransactionDate)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <PaginationBar Info="pagedTx.Info" AlwaysVisible="true" AriaLabel="Focal transactions pagination" OnPageChanged="p => _txPage = p" />
+            }
+        </div>
+    }
+</AccessGuard>
+
+@code {
+    private const int PageSize = Paging.ManagementPageSize;
+    private FocalDashboardData? _data;
+    private string? _error;
+
+    private string _fuSearch = "";
+    private string _fuOwnership = "";
+    private int _fuPage = 1;
+
+    private string _txSearch = "";
+    private string _txOwnership = "";
+    private int _txPage = 1;
+
+    private IEnumerable<UpcomingFollowUpRow> FilteredFollowUps
+    {
+        get
+        {
+            if (_data is null) return Enumerable.Empty<UpcomingFollowUpRow>();
+            IEnumerable<UpcomingFollowUpRow> q = _data.UpcomingFollowUps;
+            if (!string.IsNullOrWhiteSpace(_fuSearch))
+            {
+                var term = _fuSearch.Trim();
+                var pcnKey = PcnRules.NormalizeKey(term);
+                q = q.Where(f =>
+                    f.ClientName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    f.Pcn.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    (pcnKey.Length > 0 && PcnRules.NormalizeKey(f.Pcn).Contains(pcnKey, StringComparison.Ordinal)) ||
+                    f.Reason.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+            if (_fuOwnership == "direct") q = q.Where(f => f.IsDirectlyAssigned);
+            else if (_fuOwnership == "sector") q = q.Where(f => !f.IsDirectlyAssigned);
+            return q;
+        }
+    }
+
+    private PagedResult<UpcomingFollowUpRow> PagedFollowUps => Paging.Page(FilteredFollowUps, _fuPage, PageSize);
+
+    private IEnumerable<FocalTransactionRow> FilteredTransactions
+    {
+        get
+        {
+            if (_data is null) return Enumerable.Empty<FocalTransactionRow>();
+            IEnumerable<FocalTransactionRow> q = _data.RecentTransactions;
+            if (!string.IsNullOrWhiteSpace(_txSearch))
+            {
+                var term = _txSearch.Trim();
+                q = q.Where(t =>
+                    t.ClientName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    t.TransactionType.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    t.Summary.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+            if (_txOwnership == "direct") q = q.Where(t => t.IsDirectlyAssigned);
+            else if (_txOwnership == "sector") q = q.Where(t => !t.IsDirectlyAssigned);
+            return q;
+        }
+    }
+
+    private PagedResult<FocalTransactionRow> PagedTransactions => Paging.Page(FilteredTransactions, _txPage, PageSize);
+
+    private void OnFuSearch(ChangeEventArgs e) { _fuSearch = e.Value?.ToString() ?? ""; _fuPage = 1; }
+    private void OnFuOwnership(ChangeEventArgs e) { _fuOwnership = e.Value?.ToString() ?? ""; _fuPage = 1; }
+    private void ClearFuFilters() { _fuSearch = ""; _fuOwnership = ""; _fuPage = 1; }
+
+    private void OnTxSearch(ChangeEventArgs e) { _txSearch = e.Value?.ToString() ?? ""; _txPage = 1; }
+    private void OnTxOwnership(ChangeEventArgs e) { _txOwnership = e.Value?.ToString() ?? ""; _txPage = 1; }
+    private void ClearTxFilters() { _txSearch = ""; _txOwnership = ""; _txPage = 1; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Breadcrumbs.SetForRole(UserRole.FocalPerson);
+        var res = await Dashboards.GetFocalAsync();
+        if (!res.Success) _error = res.Message;
+        else _data = res.Value;
+    }
+
+    private static ChartSpec ToSpec(ChartKind kind, string label, Series s, bool horizontal = false) => new()
+    {
+        Kind = kind,
+        Labels = s.Labels,
+        Horizontal = horizontal,
+        Datasets = new[] { new ChartDataset(label, s.Values) }
+    };
+
+    private void OpenCase(string clientId) => Nav.NavigateTo($"/focal/cases/{clientId}");
+}

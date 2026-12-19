@@ -1,0 +1,186 @@
+@page "/admin/audit"
+@inject AuditService Audit
+@inject BreadcrumbService Breadcrumbs
+
+<AccessGuard RequiredRole="UserRole.Administrator">
+    <PageTitle>Audit Trail — UNA</PageTitle>
+
+    <div class="una-page-header">
+        <div>
+            <h1 class="una-page-title">System Audit Trail</h1>
+            <p class="una-page-subtitle">Chronological record of authentication, casework, reporting, assignment, and export events. Client names are masked.</p>
+        </div>
+    </div>
+
+    @if (_summary is not null)
+    {
+        <section aria-label="Audit trail summary" class="una-kpi-grid">
+            <div class="una-kpi">
+                <div class="una-kpi__label">Total Audit Events</div>
+                <div class="una-kpi__value">@_summary.TotalEvents</div>
+                <div class="una-kpi__note">@_summary.EventsToday recorded today (PHT)</div>
+            </div>
+            <div class="una-kpi una-kpi--blue">
+                <div class="una-kpi__label">Successful Sign-Ins</div>
+                <div class="una-kpi__value">@_summary.LoginSuccesses</div>
+                <div class="una-kpi__note">@_summary.DistinctActingUsers distinct acting staff account(s)</div>
+            </div>
+            <div class="una-kpi una-kpi--crimson">
+                <div class="una-kpi__label">Failed Login Attempts</div>
+                <div class="una-kpi__value">@_summary.FailedLogins</div>
+                <div class="una-kpi__note">Rejected sign-in attempts</div>
+            </div>
+            <div class="una-kpi una-kpi--success">
+                <div class="una-kpi__label">Casework &amp; Intake Actions</div>
+                <div class="una-kpi__value">@_summary.CaseworkAndIntakeEvents</div>
+                <div class="una-kpi__note">@_summary.IntakeEvents intake &middot; @_summary.ClientEvents client/case &middot; @_summary.ReferralEvents referral</div>
+            </div>
+            <div class="una-kpi una-kpi--warn">
+                <div class="una-kpi__label">Reports, Governance &amp; Exports</div>
+                <div class="una-kpi__value">@_summary.GovernanceAndExportEvents</div>
+                <div class="una-kpi__note">@_summary.ReportEvents report/assign &middot; @_summary.ExportEvents Excel/PDF exports</div>
+            </div>
+        </section>
+    }
+
+    <div class="una-card una-card--accent">
+        <div class="una-card__body pb-2">
+            <div class="una-filters">
+                <div class="una-filter-field" style="flex:2 1 220px;">
+                    <label for="au-search">Search description, user, or entity</label>
+                    <input id="au-search" type="search" class="form-control" value="@_query.Search" @oninput="OnSearch" placeholder="Search…" />
+                </div>
+                <div class="una-filter-field">
+                    <label for="au-action">Action</label>
+                    <select id="au-action" class="form-select" value="@_query.Action" @onchange="OnAction">
+                        <option value="">All Actions</option>
+                        @foreach (var a in AuditActions.All) { <option value="@a">@a</option> }
+                    </select>
+                </div>
+                <div class="una-filter-field">
+                    <label for="au-role">Role</label>
+                    <select id="au-role" class="form-select" value="@_query.Role" @onchange="OnRole">
+                        <option value="">All Roles</option>
+                        <option value="Administrator">Administrator</option>
+                        <option value="Focal Person">Focal Person</option>
+                        <option value="Unknown">Unknown (Failed Login)</option>
+                    </select>
+                </div>
+                <div class="una-filter-field">
+                    <label for="au-from">From Date</label>
+                    <input id="au-from" type="date" class="form-control" value="@(_query.From?.ToString("yyyy-MM-dd"))" @onchange="OnFrom" />
+                </div>
+                <div class="una-filter-field">
+                    <label for="au-to">To Date</label>
+                    <input id="au-to" type="date" class="form-control" value="@(_query.To?.ToString("yyyy-MM-dd"))" @onchange="OnTo" />
+                </div>
+                <div>
+                    <button type="button" class="btn btn-outline-secondary" @onclick="ClearAsync">Clear Filters</button>
+                </div>
+            </div>
+
+            <div class="small text-muted mb-2">
+                Matching events: <strong>@(_page?.Info.TotalRecords ?? 0)</strong>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <div class="alert alert-danger mx-3" role="alert">@_error</div>
+        }
+        else if (_page is null)
+        {
+            <p class="p-3 text-muted mb-0">Loading audit trail…</p>
+        }
+        else if (_page.Items.Count == 0)
+        {
+            <div class="p-3"><div class="una-empty" role="status">No audit entries match the applied filters.</div></div>
+        }
+        else
+        {
+            <div class="una-table-wrap">
+                <table class="una-table">
+                    <thead>
+                        <tr>
+                            <th>Timestamp</th>
+                            <th>Acting User</th>
+                            <th>Role</th>
+                            <th>Action</th>
+                            <th>Entity</th>
+                            <th>Description</th>
+                            <th>Transition</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var e in _page.Items)
+                        {
+                            <tr>
+                                <td class="text-nowrap small">@DateDisplay.LocalDateTimeSeconds(e.Timestamp)</td>
+                                <td class="fw-semibold">@e.UserName</td>
+                                <td>@e.Role</td>
+                                <td class="text-nowrap"><span class="badge text-bg-light border">@e.Action</span></td>
+                                <td class="text-nowrap small">@e.EntityType @(string.IsNullOrEmpty(e.EntityId) ? "" : $"#{e.EntityId}")</td>
+                                <td>@e.Description</td>
+                                <td class="small text-muted">
+                                    @if (!string.IsNullOrEmpty(e.PreviousState) || !string.IsNullOrEmpty(e.NewState))
+                                    {
+                                        <span>@(e.PreviousState ?? "—") &rarr; @(e.NewState ?? "—")</span>
+                                    }
+                                    else
+                                    {
+                                        <span>—</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <PaginationBar Info="@(_page?.Info ?? new PageInfo(1, Paging.ManagementPageSize, 0))"
+                       AlwaysVisible="true"
+                       AriaLabel="Audit trail pagination"
+                       OnPageChanged="OnPageChangedAsync" />
+    </div>
+</AccessGuard>
+
+@code {
+    private AuditQuery _query = new() { PageSize = Paging.ManagementPageSize };
+    private PagedResult<AuditRow>? _page;
+    private AuditSummaryStats? _summary;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Breadcrumbs.SetForRole(UserRole.Administrator, new BreadcrumbItem("Audit Trail", null));
+        var sRes = await Audit.GetSummaryStatsAsync();
+        if (sRes.Success) _summary = sRes.Value;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var res = await Audit.QueryAsync(_query);
+        if (!res.Success) _error = res.Message;
+        else
+        {
+            _page = res.Value!;
+            _query.Page = _page.Info.Page;
+        }
+    }
+
+    private Task OnSearch(ChangeEventArgs e) { _query.Search = e.Value?.ToString(); _query.Page = 1; return LoadAsync(); }
+    private Task OnAction(ChangeEventArgs e) { _query.Action = e.Value?.ToString(); _query.Page = 1; return LoadAsync(); }
+    private Task OnRole(ChangeEventArgs e) { _query.Role = e.Value?.ToString(); _query.Page = 1; return LoadAsync(); }
+    private Task OnFrom(ChangeEventArgs e) { _query.From = DateTime.TryParse(e.Value?.ToString(), out var d) ? d : null; _query.Page = 1; return LoadAsync(); }
+    private Task OnTo(ChangeEventArgs e) { _query.To = DateTime.TryParse(e.Value?.ToString(), out var d) ? d : null; _query.Page = 1; return LoadAsync(); }
+
+    private Task ClearAsync()
+    {
+        _query = new AuditQuery { PageSize = Paging.ManagementPageSize };
+        return LoadAsync();
+    }
+
+    private Task OnPageChangedAsync(int page) { _query.Page = page; return LoadAsync(); }
+}

@@ -1,0 +1,339 @@
+@page "/admin/intake-review"
+@using UNAFinal.Components.Pages.Focal.Intake
+@inject IntakeService Intakes
+@inject AssignmentService Assignments
+@inject BreadcrumbService Breadcrumbs
+
+<AccessGuard RequiredRole="UserRole.Administrator">
+    <PageTitle>Intake Review — UNA</PageTitle>
+
+    <div class="una-page-header">
+        <div>
+            <h1 class="una-page-title">Authorized Intake Review</h1>
+            <p class="una-page-subtitle">
+                Review submitted GIS &amp; Information Sheet intake records. Client personal identities remain masked for Administrator privacy.
+                Intake review confirmation does not automatically approve cash assistance or accomplishment reports.
+            </p>
+        </div>
+    </div>
+
+    @if (_summary is not null)
+    {
+        <section aria-label="Intake review summary" class="una-kpi-grid">
+            <div class="una-kpi una-kpi--warn">
+                <div class="una-kpi__label">Pending Review</div>
+                <div class="una-kpi__value">@_summary.PendingReview</div>
+                <div class="una-kpi__note">Submitted intake visits awaiting review</div>
+            </div>
+            <div class="una-kpi una-kpi--success">
+                <div class="una-kpi__label">Reviewed Intakes</div>
+                <div class="una-kpi__value">@_summary.Reviewed</div>
+                <div class="una-kpi__note">Confirmed by authorized reviewer</div>
+            </div>
+            <div class="una-kpi una-kpi--blue">
+                <div class="una-kpi__label">Total Submitted &amp; Reviewed</div>
+                <div class="una-kpi__value">@_summary.Total</div>
+                <div class="una-kpi__note">Excludes unsubmitted drafts</div>
+            </div>
+        </section>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_banner))
+    {
+        <div class="alert alert-success" role="status">@_banner</div>
+    }
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="alert alert-danger" role="alert">@_error</div>
+    }
+
+    <div class="una-card una-card--accent">
+        <div class="una-card__body pb-2">
+            <div class="una-filters">
+                <div class="una-filter-field" style="flex:2 1 220px;">
+                    <label for="ir-search">Search Intake Code, Client ID, Masked Name, or Staff</label>
+                    <input id="ir-search" type="search" class="form-control" value="@_query.Search" @oninput="OnSearch" placeholder="Search…" />
+                </div>
+                <div class="una-filter-field">
+                    <label for="ir-status">Intake Status</label>
+                    <select id="ir-status" class="form-select" value="@_statusFilter" @onchange="OnStatus">
+                        <option value="">All Review States</option>
+                        <option value="@IntakeWorkflowStatus.SubmittedForReview">Submitted for Review</option>
+                        <option value="@IntakeWorkflowStatus.Reviewed">Reviewed</option>
+                    </select>
+                </div>
+                <div class="una-filter-field">
+                    <label for="ir-sector">Sector</label>
+                    <select id="ir-sector" class="form-select" value="@_query.Sector" @onchange="OnSector">
+                        <option value="">All Sectors</option>
+                        @foreach (var opt in SectorCatalog.AssignableOptions)
+                        {
+                            <option value="@opt.StorageValue">@opt.DisplayLabel</option>
+                        }
+                    </select>
+                </div>
+                <div class="una-filter-field">
+                    <label for="ir-focal">Assigned Focal Person</label>
+                    <select id="ir-focal" class="form-select" value="@_focalFilter" @onchange="OnFocal">
+                        <option value="">All Focal Persons</option>
+                        @foreach (var f in _focals)
+                        {
+                            <option value="@f.Id">@f.Name</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <button type="button" class="btn btn-outline-secondary" @onclick="ClearAsync">Clear Filters</button>
+                </div>
+            </div>
+
+            <div class="small text-muted mb-2">
+                Matching records: <strong>@(_page?.Info.TotalRecords ?? 0)</strong>
+            </div>
+        </div>
+
+        @if (_page is null)
+        {
+            <p class="p-3 text-muted mb-0">Loading submitted intakes…</p>
+        }
+        else if (_page.Items.Count == 0)
+        {
+            <div class="p-3">
+                <div class="una-empty" role="status">No submitted or reviewed intake records match the applied filters.</div>
+            </div>
+        }
+        else
+        {
+            <div class="una-table-wrap">
+                <table class="una-table">
+                    <thead>
+                        <tr>
+                            <th>Intake Code</th>
+                            <th>Client Name (Masked)</th>
+                            <th>Target Sector</th>
+                            <th>Program</th>
+                            <th>Assigned Focal Person</th>
+                            <th>Submission Date</th>
+                            <th>Intake Status</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in _page.Items)
+                        {
+                            var r = row;
+                            <tr>
+                                <td class="fw-semibold text-nowrap">@r.IntakeCode</td>
+                                <td>
+                                    <div class="fw-semibold" style="color:var(--una-navy);">@r.MaskedClientName</div>
+                                    <div class="small text-muted">Record #@r.ClientId</div>
+                                </td>
+                                <td class="small">@r.TargetSectors</td>
+                                <td>@r.Program</td>
+                                <td>@r.AssignedFocalPersonName</td>
+                                <td class="text-nowrap small">@DateDisplay.LocalDate(r.SubmittedAt)</td>
+                                <td><StatusBadge Intake="r.Status" /></td>
+                                <td>
+                                    <button type="button" class="btn btn-sm @(r.Status == IntakeWorkflowStatus.SubmittedForReview ? "btn-una-primary" : "btn-outline-secondary")"
+                                            @onclick="() => OpenReviewModalAsync(r)">
+                                        @(r.Status == IntakeWorkflowStatus.SubmittedForReview ? "Review" : "View")
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <PaginationBar Info="@(_page?.Info ?? new PageInfo(1, 12, 0))"
+                       AlwaysVisible="true"
+                       AriaLabel="Intake review pagination"
+                       OnPageChanged="OnPageChangedAsync" />
+    </div>
+
+    <UnaModal @bind-IsOpen="_modalOpen"
+              Title="@(_selectedRow is null ? "Intake Review" : $"Intake Review — {_selectedRow.IntakeCode} ({_selectedRow.MaskedClientName})")"
+              Size="xl"
+              DisableClose="_busy">
+        <ChildContent>
+            @if (_modalError is not null)
+            {
+                <div class="alert alert-danger py-2 small" role="alert">@_modalError</div>
+            }
+
+            @if (_selectedIntake is not null && _selectedRow is not null)
+            {
+                <div class="alert alert-light border py-2 mb-3 small">
+                    <strong>Privacy &amp; Authority Notice:</strong>
+                    Personal contact details, addresses, birthdates, PCN, and unmasked family names are restricted in Administrator view.
+                    Recording intake review confirmation documents assessment completeness only and does not disburse funds or approve accomplishment reports.
+                </div>
+
+                @if (_selectedIntake.Status == IntakeWorkflowStatus.Reviewed)
+                {
+                    <div class="alert alert-success py-2 small mb-3" role="status">
+                        <strong>Reviewed</strong> by <strong>@_selectedIntake.ReviewedByName</strong>
+                        on @(_selectedIntake.ReviewedAt is { } rev ? DateDisplay.LocalDateTime(rev) : "—").
+                        @if (!string.IsNullOrWhiteSpace(_selectedIntake.Consent.ReviewerSignedFormReference))
+                        {
+                            <span> &middot; Signed Reference: <strong>@_selectedIntake.Consent.ReviewerSignedFormReference</strong></span>
+                        }
+                    </div>
+                }
+
+                <IntakeSheetSummary
+                    Intake="_selectedIntake"
+                    IsReadOnly="true"
+                    HideConfidentialPii="true" />
+
+                @if (_selectedIntake.Status == IntakeWorkflowStatus.SubmittedForReview)
+                {
+                    <div class="border rounded p-3 bg-light mt-3">
+                        <h3 class="h6 fw-bold mb-2" style="color:var(--una-navy);">Record Authorized Review Confirmation</h3>
+                        <div class="row g-2 align-items-end">
+                            <div class="col-md-7">
+                                <label for="rev-ref" class="form-label small fw-semibold">Optional Signed Review Form Reference</label>
+                                <input id="rev-ref" class="form-control" @bind="_signedFormRef" placeholder="e.g., FOXI-REV-2025-001" />
+                            </div>
+                            <div class="col-md-5 d-flex justify-content-end">
+                                <button type="button" class="btn btn-una-primary" disabled="@_busy" @onclick="ConfirmReviewAsync">
+                                    @(_busy ? "Recording Review…" : "Confirm & Record Review")
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                }
+            }
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="() => _modalOpen = false">Close</button>
+        </Footer>
+    </UnaModal>
+</AccessGuard>
+
+@code {
+    private readonly IntakeReviewQuery _query = new() { PageSize = 12 };
+    private string _statusFilter = "";
+    private string _focalFilter = "";
+    private AdminIntakeReviewSummary? _summary;
+    private PagedResult<AdminIntakeReviewRow>? _page;
+    private List<FocalPersonRow> _focals = new();
+    private string? _error;
+    private string? _banner;
+
+    private bool _modalOpen;
+    private bool _busy;
+    private AdminIntakeReviewRow? _selectedRow;
+    private IntakeForm? _selectedIntake;
+    private string _signedFormRef = "";
+    private string? _modalError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Breadcrumbs.SetForRole(UserRole.Administrator, new BreadcrumbItem("Intake Review", null));
+        var fRes = await Assignments.ListFocalPersonsAsync(includeInactive: true);
+        if (fRes.Success) _focals = fRes.Value!;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        _query.Status = Enum.TryParse<IntakeWorkflowStatus>(_statusFilter, out var st) ? st : null;
+        _query.FocalPersonId = string.IsNullOrWhiteSpace(_focalFilter) ? null : _focalFilter;
+
+        var res = await Intakes.ListForAdminReviewAsync(_query);
+        if (!res.Success)
+        {
+            _error = res.Message;
+            return;
+        }
+        _summary = res.Value!.Summary;
+        _page = res.Value.Rows;
+        _query.Page = _page.Info.Page;
+    }
+
+    private Task OnSearch(ChangeEventArgs e)
+    {
+        _query.Search = e.Value?.ToString();
+        _query.Page = 1;
+        return LoadAsync();
+    }
+
+    private Task OnStatus(ChangeEventArgs e)
+    {
+        _statusFilter = e.Value?.ToString() ?? "";
+        _query.Page = 1;
+        return LoadAsync();
+    }
+
+    private Task OnSector(ChangeEventArgs e)
+    {
+        _query.Sector = e.Value?.ToString();
+        _query.Page = 1;
+        return LoadAsync();
+    }
+
+    private Task OnFocal(ChangeEventArgs e)
+    {
+        _focalFilter = e.Value?.ToString() ?? "";
+        _query.Page = 1;
+        return LoadAsync();
+    }
+
+    private Task ClearAsync()
+    {
+        _query.Search = null;
+        _query.Sector = null;
+        _statusFilter = "";
+        _focalFilter = "";
+        _query.Page = 1;
+        return LoadAsync();
+    }
+
+    private Task OnPageChangedAsync(int page)
+    {
+        _query.Page = page;
+        return LoadAsync();
+    }
+
+    private async Task OpenReviewModalAsync(AdminIntakeReviewRow row)
+    {
+        _selectedRow = row;
+        _modalError = null;
+        _signedFormRef = "";
+        var res = await Intakes.GetVisitAsync(row.IntakeId);
+        if (!res.Success)
+        {
+            _error = res.Message;
+            return;
+        }
+        _selectedIntake = res.Value!;
+        _modalOpen = true;
+    }
+
+    private async Task ConfirmReviewAsync()
+    {
+        if (_busy || _selectedRow is null) return;
+        _busy = true;
+        _modalError = null;
+        try
+        {
+            var res = await Intakes.SignOffReviewAsync(_selectedRow.IntakeId, _signedFormRef);
+            if (!res.Success)
+            {
+                _modalError = res.Message;
+                return;
+            }
+            _selectedIntake = res.Value!;
+            _banner = $"Recorded review confirmation for intake {_selectedRow.IntakeCode} ({_selectedRow.MaskedClientName}).";
+            _modalOpen = false;
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

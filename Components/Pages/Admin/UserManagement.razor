@@ -1,0 +1,1064 @@
+@page "/admin/users"
+@inject UserManagementService UserMgmt
+@inject BreadcrumbService Breadcrumbs
+@inject IJSRuntime JS
+
+<AccessGuard RequiredRole="UserRole.Administrator">
+    <PageTitle>User Management — UNA</PageTitle>
+
+    <div class="una-page-header">
+        <div>
+            <h1 class="una-page-title">User Management — Focal Persons</h1>
+            <p class="una-page-subtitle">
+                Manage Focal Person accounts, DSWD sector responsibilities (FHONA, WEDC, PWD, CNSP, SC, YNSP, PLHIV), credential resets, and deactivation caseload continuity.
+            </p>
+        </div>
+        <button type="button" class="btn btn-una-crimson" @onclick="OpenCreateModal">
+            + Add Focal Person
+        </button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_banner))
+    {
+        <div class="alert @(_bannerError ? "alert-danger" : "alert-success")" role="status">@_banner</div>
+    }
+
+    @if (_summary is not null)
+    {
+        <section aria-label="User management summary" class="una-kpi-grid">
+            <div class="una-kpi">
+                <div class="una-kpi__label">Focal Person Accounts</div>
+                <div class="una-kpi__value">@_summary.TotalFocalAccounts</div>
+                <div class="una-kpi__note">@_summary.ActiveAccounts active &middot; @_summary.InactiveAccounts inactive</div>
+            </div>
+            <div class="una-kpi una-kpi--success">
+                <div class="una-kpi__label">Active Accounts</div>
+                <div class="una-kpi__value">@_summary.ActiveAccounts</div>
+                <div class="una-kpi__note">@_summary.AssignedSectorsCovered active sector(s) covered</div>
+            </div>
+            <div class="una-kpi una-kpi--blue">
+                <div class="una-kpi__label">Inactive Accounts</div>
+                <div class="una-kpi__value">@_summary.InactiveAccounts</div>
+                <div class="una-kpi__note">Historical records preserved read-only</div>
+            </div>
+            <div class="una-kpi una-kpi--warn">
+                <div class="una-kpi__label">Pending Password Change</div>
+                <div class="una-kpi__value">@_summary.PendingPasswordChange</div>
+                <div class="una-kpi__note">Temporary passwords awaiting user update</div>
+            </div>
+            <div class="una-kpi una-kpi--crimson">
+                <div class="una-kpi__label">Open Assigned Cases</div>
+                <div class="una-kpi__value">@_summary.OpenAssignedCases</div>
+                <div class="una-kpi__note">Active caseload across Focal Persons</div>
+            </div>
+        </section>
+    }
+
+    <div class="una-card una-card--accent">
+        <div class="una-card__body pb-2">
+            <div class="una-filters">
+                <div class="una-filter-field" style="flex:2 1 240px;">
+                    <label for="um-search">Search Staff Name, Username, Staff ID, or Email</label>
+                    <input id="um-search"
+                           type="search"
+                           class="form-control"
+                           value="@_query.Search"
+                           @oninput="OnSearchAsync"
+                           placeholder="Search Staff ID, name, or username…" />
+                </div>
+                <div class="una-filter-field">
+                    <label for="um-sector">Assigned Sector</label>
+                    <select id="um-sector" class="form-select" value="@_sectorFilter" @onchange="OnSectorAsync">
+                        <option value="">All Sectors</option>
+                        <option value="__unassigned__">Unassigned</option>
+                        @foreach (var opt in UserMgmt.AssignableSectorOptions)
+                        {
+                            <option value="@opt.StorageValue">@opt.DisplayLabel</option>
+                        }
+                    </select>
+                </div>
+                <div class="una-filter-field">
+                    <label for="um-status">Account Status</label>
+                    <select id="um-status" class="form-select" value="@_statusFilter" @onchange="OnStatusAsync">
+                        <option value="">All Statuses</option>
+                        <option value="active">Active</option>
+                        <option value="inactive">Inactive</option>
+                    </select>
+                </div>
+                <div>
+                    <button type="button" class="btn btn-outline-secondary" @onclick="ClearFiltersAsync">Clear Filters</button>
+                </div>
+            </div>
+
+            <div class="small text-muted mb-2">
+                Matching accounts: <strong>@(_page?.Info.TotalRecords ?? 0)</strong>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <div class="alert alert-danger mx-3" role="alert">@_error</div>
+        }
+        else if (_page is null)
+        {
+            <p class="p-3 text-muted mb-0">Loading Focal Person accounts…</p>
+        }
+        else if (_page.Items.Count == 0)
+        {
+            <div class="p-3">
+                <div class="una-empty" role="status">No Focal Person accounts match the current filters.</div>
+            </div>
+        }
+        else
+        {
+            <div class="una-table-wrap">
+                <table class="una-table">
+                    <thead>
+                        <tr>
+                            <th>Staff ID</th>
+                            <th>Full Name</th>
+                            <th>Username</th>
+                            <th>Assigned Sector</th>
+                            <th>Account Status</th>
+                            <th>Last Login</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var u in _page.Items)
+                        {
+                            var row = u;
+                            <tr>
+                                <td class="text-nowrap fw-semibold">@row.StaffId</td>
+                                <td>
+                                    <div class="fw-semibold" style="color:var(--una-navy);">@row.FullName</div>
+                                    <div class="small text-muted">@row.Position</div>
+                                </td>
+                                <td>
+                                    <div class="fw-semibold">@row.Username</div>
+                                    <div class="small text-muted">@row.Email</div>
+                                </td>
+                                <td>
+                                    <div>@SectorCatalog.FormatDisplay(row.Sector)</div>
+                                    <div class="small text-muted">@row.ActiveCaseCount active &middot; @row.DirectClientCount assigned</div>
+                                </td>
+                                <td class="text-nowrap">
+                                    @if (row.IsActive)
+                                    {
+                                        <span class="badge text-bg-success">Active</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge text-bg-secondary">Inactive</span>
+                                    }
+                                    @if (row.RequiresPasswordChange)
+                                    {
+                                        <div class="mt-1">
+                                            <span class="badge text-bg-warning text-dark">Password Change Required</span>
+                                        </div>
+                                    }
+                                </td>
+                                <td class="text-nowrap small">
+                                    @(row.LastLoginAt is { } dt ? DateDisplay.LocalDateTime(dt) : "Never")
+                                </td>
+                                <td class="text-nowrap">
+                                    <div class="d-flex flex-wrap gap-1">
+                                        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => OpenViewModalAsync(row.Id)">View</button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => OpenEditModal(row)">Edit</button>
+                                        @if (row.IsActive)
+                                        {
+                                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => OpenAssignModal(row)">Sector</button>
+                                        }
+                                        <button type="button" class="btn btn-sm btn-outline-warning" @onclick="() => OpenResetModal(row)">Reset PW</button>
+                                        @if (row.IsActive)
+                                        {
+                                            <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => OpenDeactivateModalAsync(row.Id)">Deactivate</button>
+                                        }
+                                        else
+                                        {
+                                            <button type="button" class="btn btn-sm btn-una-primary" @onclick="() => OpenReactivateModal(row)">Reactivate</button>
+                                        }
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <PaginationBar Info="@(_page?.Info ?? new PageInfo(1, Paging.ManagementPageSize, 0))"
+                       AlwaysVisible="true"
+                       AriaLabel="User management pagination"
+                       OnPageChanged="OnPageChangedAsync" />
+    </div>
+
+    <!-- 1. Create Focal Person Modal -->
+    <UnaModal @bind-IsOpen="_createOpen" Title="Add Focal Person Account" Size="lg" CloseOnBackdrop="false" DisableClose="_busy">
+        <ChildContent>
+            @if (!string.IsNullOrWhiteSpace(_modalError))
+            {
+                <div class="alert alert-danger py-2 small" role="alert">@_modalError</div>
+            }
+            <div class="alert alert-info py-2 small">
+                Role is locked to <strong>Focal Person</strong>. Staff ID and a strong temporary password are generated automatically; the Focal Person must change their password upon first login.
+            </div>
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label for="cr-staffid" class="form-label fw-semibold">Staff ID</label>
+                    <input id="cr-staffid" class="form-control" value="Auto-generated upon creation (STF-NNNN)" readonly disabled />
+                </div>
+                <div class="col-md-4">
+                    <label for="cr-role" class="form-label fw-semibold">Role</label>
+                    <input id="cr-role" class="form-control" value="Focal Person" readonly disabled />
+                </div>
+                <div class="col-md-4">
+                    <label for="cr-pw" class="form-label fw-semibold">Temporary Password</label>
+                    <input id="cr-pw" class="form-control" value="Securely auto-generated on save" readonly disabled />
+                </div>
+
+                <div class="col-md-3">
+                    <label for="cr-fn" class="form-label fw-semibold una-required">First Name</label>
+                    <input id="cr-fn" class="form-control" @bind="_createForm.FirstName" disabled="@_busy" />
+                </div>
+                <div class="col-md-3">
+                    <label for="cr-mn" class="form-label fw-semibold">Middle Name</label>
+                    <input id="cr-mn" class="form-control" @bind="_createForm.MiddleName" placeholder="Optional" disabled="@_busy" />
+                </div>
+                <div class="col-md-4">
+                    <label for="cr-ln" class="form-label fw-semibold una-required">Last Name</label>
+                    <input id="cr-ln" class="form-control" @bind="_createForm.LastName" disabled="@_busy" />
+                </div>
+                <div class="col-md-2">
+                    <label for="cr-sfx" class="form-label fw-semibold">Suffix</label>
+                    <input id="cr-sfx" class="form-control" @bind="_createForm.Suffix" placeholder="Jr., III" disabled="@_busy" />
+                </div>
+
+                <div class="col-md-4">
+                    <label for="cr-un" class="form-label fw-semibold una-required">Username</label>
+                    <input id="cr-un" class="form-control" @bind="_createForm.Username" placeholder="e.g., e.cruz" disabled="@_busy" />
+                </div>
+                <div class="col-md-4">
+                    <label for="cr-em" class="form-label fw-semibold una-required">Email Address</label>
+                    <input id="cr-em" type="email" class="form-control" @bind="_createForm.Email" placeholder="name@una.dswd.gov.ph" disabled="@_busy" />
+                </div>
+                <div class="col-md-4">
+                    <label for="cr-ct" class="form-label fw-semibold una-required">Contact Number</label>
+                    <input id="cr-ct" class="form-control" @bind="_createForm.ContactNumber" placeholder="09171234567" disabled="@_busy" />
+                </div>
+
+                <div class="col-md-4">
+                    <label for="cr-pos" class="form-label fw-semibold una-required">Position / Title</label>
+                    <input id="cr-pos" class="form-control" @bind="_createForm.Position" disabled="@_busy" />
+                </div>
+                <div class="col-md-5">
+                    <label for="cr-sec" class="form-label fw-semibold una-required">Assigned Sector (DSWD CBSS)</label>
+                    <select id="cr-sec" class="form-select" @bind="_createForm.Sector" disabled="@_busy">
+                        <option value="">Select DSWD sector…</option>
+                        @foreach (var opt in UserMgmt.AssignableSectorOptions)
+                        {
+                            <option value="@opt.StorageValue">@opt.DisplayLabel</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label for="cr-st" class="form-label fw-semibold una-required">Account Status</label>
+                    <select id="cr-st" class="form-select" value="@(_createForm.IsActive ? "active" : "inactive")" @onchange='e => _createForm.IsActive = e.Value?.ToString() == "active"' disabled="@_busy">
+                        <option value="active">Active</option>
+                        <option value="inactive">Inactive</option>
+                    </select>
+                </div>
+            </div>
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="() => _createOpen = false">Cancel</button>
+            <button type="button" class="btn btn-una-crimson" disabled="@_busy" @onclick="SubmitCreateAsync">
+                @(_busy ? "Creating Account…" : "Create Focal Person")
+            </button>
+        </Footer>
+    </UnaModal>
+
+    <!-- 2. One-Time Temporary Password Modal -->
+    <UnaModal @bind-IsOpen="_tempPwOpen" Title="@_tempPwTitle" Size="md" CloseOnBackdrop="false">
+        <ChildContent>
+            @if (!string.IsNullOrWhiteSpace(_tempPwValue))
+            {
+                <div class="alert alert-warning small">
+                    <strong>One-Time Security Notice:</strong> Copy and share this temporary password through an authorized channel. It will <strong>never be shown again</strong>, is never logged in the Audit Trail, and the staff member must change it upon next login.
+                </div>
+                <dl class="row small mb-3">
+                    <dt class="col-sm-4">Staff ID</dt><dd class="col-sm-8 fw-semibold">@_tempPwStaffId</dd>
+                    <dt class="col-sm-4">Staff Name</dt><dd class="col-sm-8">@_tempPwFullName</dd>
+                    <dt class="col-sm-4">Username</dt><dd class="col-sm-8">@_tempPwUsername</dd>
+                    <dt class="col-sm-4">Email Address</dt><dd class="col-sm-8">@_tempPwEmail</dd>
+                </dl>
+                <div class="p-3 rounded border bg-light">
+                    <label for="temp-pw-box" class="form-label fw-semibold small mb-1">Temporary Password (One-Time Display)</label>
+                    <div class="input-group">
+                        <input id="temp-pw-box" class="form-control font-monospace fw-bold" value="@_tempPwValue" readonly />
+                        <button type="button" class="btn btn-outline-primary" @onclick="CopyTempPasswordAsync">
+                            @(_tempPwCopied ? "Copied" : "Copy")
+                        </button>
+                    </div>
+                </div>
+            }
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-una-primary" @onclick="CloseTempPasswordModal">Done</button>
+        </Footer>
+    </UnaModal>
+
+    <!-- 3. View Account & Activity Modal -->
+    <UnaModal @bind-IsOpen="_viewOpen" Title="@(_viewDetail is null ? "Account Details" : $"{_viewDetail.Account.StaffId} — {_viewDetail.Account.FullName}")" Size="xl">
+        <ChildContent>
+            @if (_viewDetail is not null)
+            {
+                var acc = _viewDetail.Account;
+                <div class="d-flex gap-2 mb-3">
+                    <button type="button" class="btn btn-sm @(_viewTab == "profile" ? "btn-una-primary" : "btn-outline-secondary")" @onclick='() => _viewTab = "profile"'>
+                        Account Profile &amp; Sector History
+                    </button>
+                    <button type="button" class="btn btn-sm @(_viewTab == "activity" ? "btn-una-primary" : "btn-outline-secondary")" @onclick="OpenActivityTabAsync">
+                        Account Activity Log
+                    </button>
+                </div>
+
+                @if (_viewTab == "profile")
+                {
+                    <div class="row g-3 mb-3">
+                        <div class="col-lg-6">
+                            <div class="p-3 border rounded bg-light h-100 small">
+                                <h3 class="h6 fw-bold mb-2" style="color:var(--una-navy);">Staff Account Profile</h3>
+                                <dl class="row mb-0">
+                                    <dt class="col-sm-4">Staff ID</dt><dd class="col-sm-8 fw-semibold">@acc.StaffId</dd>
+                                    <dt class="col-sm-4">Full Name</dt><dd class="col-sm-8">@acc.FullName</dd>
+                                    <dt class="col-sm-4">Username</dt><dd class="col-sm-8">@acc.Username</dd>
+                                    <dt class="col-sm-4">Email Address</dt><dd class="col-sm-8">@acc.Email</dd>
+                                    <dt class="col-sm-4">Contact Number</dt><dd class="col-sm-8">@(string.IsNullOrWhiteSpace(acc.ContactNumber) ? "—" : acc.ContactNumber)</dd>
+                                    <dt class="col-sm-4">Role</dt><dd class="col-sm-8">Focal Person</dd>
+                                    <dt class="col-sm-4">Position</dt><dd class="col-sm-8">@acc.Position</dd>
+                                    <dt class="col-sm-4">Assigned Sector</dt><dd class="col-sm-8">@SectorCatalog.FormatDisplay(acc.Sector)</dd>
+                                    <dt class="col-sm-4">Account Status</dt><dd class="col-sm-8">@(acc.IsActive ? "Active" : "Inactive")</dd>
+                                    <dt class="col-sm-4">Password Status</dt><dd class="col-sm-8">@(acc.RequiresPasswordChange ? "Temporary — change required on next login" : "User-set permanent password")</dd>
+                                    <dt class="col-sm-4">Last Login</dt><dd class="col-sm-8">@(acc.LastLoginAt is { } ll ? DateDisplay.LocalDateTime(ll) : "Never")</dd>
+                                    <dt class="col-sm-4">Created</dt><dd class="col-sm-8">@DateDisplay.LocalDateTime(acc.CreatedAt)</dd>
+                                    @if (acc.DeactivatedAt is { } da)
+                                    {
+                                        <dt class="col-sm-4">Deactivated</dt><dd class="col-sm-8">@DateDisplay.LocalDateTime(da)</dd>
+                                    }
+                                </dl>
+                            </div>
+                        </div>
+                        <div class="col-lg-6">
+                            <div class="p-3 border rounded bg-light h-100 small">
+                                <h3 class="h6 fw-bold mb-2" style="color:var(--una-navy);">Caseload &amp; Preserved Attribution</h3>
+                                <dl class="row mb-0">
+                                    <dt class="col-sm-7">Direct Assigned Clients</dt><dd class="col-sm-5 fw-semibold">@acc.DirectClientCount</dd>
+                                    <dt class="col-sm-7">Active Cases</dt><dd class="col-sm-5">@acc.ActiveCaseCount</dd>
+                                    <dt class="col-sm-7">Confirmed (Pending Closure)</dt><dd class="col-sm-5">@_viewDetail.ConfirmedNotClosedCount</dd>
+                                    <dt class="col-sm-7">Closed Cases (Preserved)</dt><dd class="col-sm-5">@_viewDetail.ClosedCasesCount</dd>
+                                    <dt class="col-sm-7">Unfinished Draft Intakes</dt><dd class="col-sm-5">@acc.DraftIntakeCount</dd>
+                                    <dt class="col-sm-7">Draft Accomplishment Reports</dt><dd class="col-sm-5">@acc.DraftReportCount</dd>
+                                    <dt class="col-sm-7">Total Intakes Encoded</dt><dd class="col-sm-5">@_viewDetail.TotalIntakesEncoded</dd>
+                                    <dt class="col-sm-7">Referrals Recorded</dt><dd class="col-sm-5">@_viewDetail.ReferralsRecordedCount</dd>
+                                    <dt class="col-sm-7">Submitted / Approved Reports</dt><dd class="col-sm-5">@_viewDetail.SubmittedOrApprovedReportsCount</dd>
+                                </dl>
+                                <p class="text-muted mt-2 mb-0">
+                                    Client names remain masked outside Focal Person sessions; historical transaction attribution is never overwritten.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <h3 class="h6 fw-bold mb-2" style="color:var(--una-navy);">Sector Assignment History</h3>
+                    @if (_viewDetail.SectorHistory.Count == 0)
+                    {
+                        <div class="una-empty">No sector assignment history recorded.</div>
+                    }
+                    else
+                    {
+                        <div class="una-table-wrap border rounded">
+                            <table class="una-table">
+                                <thead><tr><th>Assigned Sector</th><th>Previous Sector</th><th>Assigned By</th><th>Date</th><th>Current</th></tr></thead>
+                                <tbody>
+                                    @foreach (var sh in _viewDetail.SectorHistory)
+                                    {
+                                        <tr>
+                                            <td class="fw-semibold">@SectorCatalog.FormatDisplay(sh.Sector)</td>
+                                            <td>@(string.IsNullOrWhiteSpace(sh.PreviousSector) ? "—" : SectorCatalog.FormatDisplay(sh.PreviousSector))</td>
+                                            <td>@sh.AssignedByName</td>
+                                            <td class="text-nowrap">@DateDisplay.LocalDateTime(sh.AssignedAt)</td>
+                                            <td>@(sh.IsCurrent ? "Yes" : "No")</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                }
+                else
+                {
+                    if (_activityPage is null)
+                    {
+                        <p class="text-muted">Loading account activity…</p>
+                    }
+                    else if (_activityPage.Items.Count == 0)
+                    {
+                        <div class="una-empty">No audit activity recorded for this Focal Person yet.</div>
+                    }
+                    else
+                    {
+                        <div class="una-table-wrap border rounded">
+                            <table class="una-table">
+                                <thead><tr><th>Timestamp</th><th>Acting User</th><th>Action</th><th>Description (Masked)</th><th>Transition</th></tr></thead>
+                                <tbody>
+                                    @foreach (var act in _activityPage.Items)
+                                    {
+                                        <tr>
+                                            <td class="text-nowrap small">@DateDisplay.LocalDateTimeSeconds(act.Timestamp)</td>
+                                            <td>@act.UserName</td>
+                                            <td class="fw-semibold">@act.Action</td>
+                                            <td class="small">@act.Description</td>
+                                            <td class="small text-muted">
+                                                @if (!string.IsNullOrWhiteSpace(act.PreviousState) || !string.IsNullOrWhiteSpace(act.NewState))
+                                                {
+                                                    @($"{act.PreviousState ?? "—"} → {act.NewState ?? "—"}")
+                                                }
+                                                else
+                                                {
+                                                    <span>—</span>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                        <PaginationBar Info="_activityPage.Info"
+                                       AlwaysVisible="true"
+                                       AriaLabel="Account activity pagination"
+                                       OnPageChanged="LoadActivityPageAsync" />
+                    }
+                }
+            }
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-una-primary" @onclick="() => _viewOpen = false">Close</button>
+        </Footer>
+    </UnaModal>
+
+    <!-- 4. Edit Account Modal -->
+    <UnaModal @bind-IsOpen="_editOpen" Title="@($"Edit Focal Person — {_editTarget?.StaffId}")" Size="lg" CloseOnBackdrop="false" DisableClose="_busy">
+        <ChildContent>
+            @if (!string.IsNullOrWhiteSpace(_modalError))
+            {
+                <div class="alert alert-danger py-2 small" role="alert">@_modalError</div>
+            }
+            @if (_editTarget is not null)
+            {
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label for="ed-sid" class="form-label fw-semibold">Staff ID</label>
+                        <input id="ed-sid" class="form-control" value="@_editTarget.StaffId" readonly disabled />
+                    </div>
+                    <div class="col-md-4">
+                        <label for="ed-role" class="form-label fw-semibold">Role</label>
+                        <input id="ed-role" class="form-control" value="Focal Person" readonly disabled />
+                    </div>
+                    <div class="col-md-4">
+                        <label for="ed-pos" class="form-label fw-semibold una-required">Position / Title</label>
+                        <input id="ed-pos" class="form-control" @bind="_editForm.Position" disabled="@_busy" />
+                    </div>
+
+                    <div class="col-md-3">
+                        <label for="ed-fn" class="form-label fw-semibold una-required">First Name</label>
+                        <input id="ed-fn" class="form-control" @bind="_editForm.FirstName" disabled="@_busy" />
+                    </div>
+                    <div class="col-md-3">
+                        <label for="ed-mn" class="form-label fw-semibold">Middle Name</label>
+                        <input id="ed-mn" class="form-control" @bind="_editForm.MiddleName" disabled="@_busy" />
+                    </div>
+                    <div class="col-md-4">
+                        <label for="ed-ln" class="form-label fw-semibold una-required">Last Name</label>
+                        <input id="ed-ln" class="form-control" @bind="_editForm.LastName" disabled="@_busy" />
+                    </div>
+                    <div class="col-md-2">
+                        <label for="ed-sfx" class="form-label fw-semibold">Suffix</label>
+                        <input id="ed-sfx" class="form-control" @bind="_editForm.Suffix" disabled="@_busy" />
+                    </div>
+
+                    <div class="col-md-4">
+                        <label for="ed-un" class="form-label fw-semibold una-required">Username</label>
+                        <input id="ed-un" class="form-control" @bind="_editForm.Username" disabled="@_busy" />
+                    </div>
+                    <div class="col-md-4">
+                        <label for="ed-em" class="form-label fw-semibold una-required">Email Address</label>
+                        <input id="ed-em" type="email" class="form-control" @bind="_editForm.Email" disabled="@_busy" />
+                    </div>
+                    <div class="col-md-4">
+                        <label for="ed-ct" class="form-label fw-semibold una-required">Contact Number</label>
+                        <input id="ed-ct" class="form-control" @bind="_editForm.ContactNumber" disabled="@_busy" />
+                    </div>
+                </div>
+            }
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="() => _editOpen = false">Cancel</button>
+            <button type="button" class="btn btn-una-primary" disabled="@_busy" @onclick="SubmitEditAsync">
+                @(_busy ? "Saving Changes…" : "Save Changes")
+            </button>
+        </Footer>
+    </UnaModal>
+
+    <!-- 5. Assign / Reassign Sector Modal -->
+    <UnaModal @bind-IsOpen="_assignOpen" Title="@($"Assign / Reassign Sector — {_assignTarget?.StaffId}")" Size="md" CloseOnBackdrop="false" DisableClose="_busy">
+        <ChildContent>
+            @if (!string.IsNullOrWhiteSpace(_modalError))
+            {
+                <div class="alert alert-danger py-2 small" role="alert">@_modalError</div>
+            }
+            @if (_assignTarget is not null)
+            {
+                <p class="small mb-2">
+                    Update sector assignment for <strong>@_assignTarget.FullName</strong> (@_assignTarget.StaffId). Each Focal Person holds one active sector assignment.
+                </p>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Current Assigned Sector</label>
+                    <input class="form-control" value="@SectorCatalog.FormatDisplay(_assignTarget.Sector)" readonly disabled />
+                </div>
+                <div class="mb-2">
+                    <label for="asg-sec" class="form-label fw-semibold una-required">New Target Sector</label>
+                    <select id="asg-sec" class="form-select" @bind="_assignSector" disabled="@_busy">
+                        <option value="">Select DSWD sector…</option>
+                        @foreach (var opt in UserMgmt.AssignableSectorOptions)
+                        {
+                            <option value="@opt.StorageValue">@opt.DisplayLabel</option>
+                        }
+                    </select>
+                </div>
+                <p class="small text-muted mb-0">
+                    Takes effect immediately across caseload visibility, client registration, intake defaults, reports, and audit logs.
+                </p>
+            }
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="() => _assignOpen = false">Cancel</button>
+            <button type="button" class="btn btn-una-primary" disabled="@_busy" @onclick="SubmitAssignAsync">
+                @(_busy ? "Updating Sector…" : "Save Sector Assignment")
+            </button>
+        </Footer>
+    </UnaModal>
+
+    <!-- 6. Reset Password Modal -->
+    <UnaModal @bind-IsOpen="_resetOpen" Title="Reset Focal Person Password" Size="sm" CloseOnBackdrop="false" DisableClose="_busy">
+        <ChildContent>
+            @if (!string.IsNullOrWhiteSpace(_modalError))
+            {
+                <div class="alert alert-danger py-2 small" role="alert">@_modalError</div>
+            }
+            @if (_resetTarget is not null)
+            {
+                <p class="small mb-2">
+                    Reset password for <strong>@_resetTarget.FullName</strong> (@_resetTarget.StaffId)?
+                </p>
+                <ul class="small text-muted mb-0 ps-3">
+                    <li>A new cryptographic temporary password will be issued once.</li>
+                    <li>Existing credentials and any active sessions will be invalidated immediately.</li>
+                    <li>The Focal Person will be required to set a new password upon next sign-in.</li>
+                </ul>
+            }
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="() => _resetOpen = false">Cancel</button>
+            <button type="button" class="btn btn-una-crimson" disabled="@_busy" @onclick="ConfirmResetPasswordAsync">
+                @(_busy ? "Resetting…" : "Reset Password")
+            </button>
+        </Footer>
+    </UnaModal>
+
+    <!-- 7. Deactivate Account & Controlled Reassignment Modal -->
+    <UnaModal @bind-IsOpen="_deactOpen" Title="@($"Deactivate Account — {_deactImpact?.StaffId}")" Size="lg" CloseOnBackdrop="false" DisableClose="_busy">
+        <ChildContent>
+            @if (!string.IsNullOrWhiteSpace(_modalError))
+            {
+                <div class="alert alert-danger py-2 small" role="alert">@_modalError</div>
+            }
+            @if (_deactImpact is not null)
+            {
+                <p class="mb-2">
+                    Review outstanding workload for <strong>@_deactImpact.FullName</strong> (@_deactImpact.StaffId &middot; @SectorCatalog.FormatDisplay(_deactImpact.Sector)) before deactivation.
+                </p>
+
+                <div class="row g-2 mb-3 small">
+                    <div class="col-md-4"><div class="p-2 border rounded bg-light"><strong>Active Cases:</strong> @_deactImpact.ActiveCasesCount</div></div>
+                    <div class="col-md-4"><div class="p-2 border rounded bg-light"><strong>Confirmed (Pending Closure):</strong> @_deactImpact.ConfirmedPendingClosureCount</div></div>
+                    <div class="col-md-4"><div class="p-2 border rounded bg-light"><strong>Unfinished Draft Intakes:</strong> @_deactImpact.UnfinishedDraftIntakesCount</div></div>
+                    <div class="col-md-4"><div class="p-2 border rounded bg-light"><strong>Closed Cases (Preserved):</strong> @_deactImpact.ClosedCasesCount</div></div>
+                    <div class="col-md-4"><div class="p-2 border rounded bg-light"><strong>Draft Reports:</strong> @_deactImpact.DraftReportsCount</div></div>
+                    <div class="col-md-4"><div class="p-2 border rounded bg-light"><strong>Submitted/Approved Reports (Preserved):</strong> @_deactImpact.SubmittedOrApprovedReportsCount</div></div>
+                </div>
+
+                @if (_deactImpact.IsOnlyActiveFocalInSector)
+                {
+                    <div class="alert alert-warning small py-2">
+                        <strong>Sector Coverage Notice:</strong> @_deactImpact.FullName is currently the only active Focal Person assigned to <strong>@SectorCatalog.FormatDisplay(_deactImpact.Sector)</strong>.
+                    </div>
+                }
+
+                @if (_deactImpact.RequiresReassignment)
+                {
+                    <div class="mb-3">
+                        <label for="deact-rep" class="form-label fw-semibold una-required">Transfer Outstanding Active Cases &amp; Drafts To</label>
+                        <select id="deact-rep" class="form-select" @bind="_deactReassignId" disabled="@_busy">
+                            <option value="">Select active replacement Focal Person…</option>
+                            @foreach (var opt in _deactImpact.ReplacementOptions)
+                            {
+                                <option value="@opt.Id">@opt.StaffId — @opt.FullName (@SectorCatalog.FormatDisplay(opt.Sector) &middot; @opt.CurrentDirectCount open)</option>
+                            }
+                        </select>
+                        <div class="form-text">
+                            Only open cases and unfinished draft assignments transfer so no active work becomes inaccessible. Original encoding staff attribution, closed cases, referrals, and submitted/approved reports remain unchanged.
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="alert alert-info small py-2 mb-0">
+                        This Focal Person has no open active cases or unfinished drafts. All historical closed cases, referrals, intakes, reports, and audit records remain preserved read-only.
+                    </div>
+                }
+            }
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="() => _deactOpen = false">Cancel</button>
+            <button type="button" class="btn btn-una-crimson" disabled="@_busy" @onclick="ConfirmDeactivateAsync">
+                @(_busy ? "Deactivating…" : "Confirm Deactivation")
+            </button>
+        </Footer>
+    </UnaModal>
+
+    <!-- 8. Reactivate Account Modal -->
+    <UnaModal @bind-IsOpen="_reactOpen" Title="@($"Reactivate Account — {_reactTarget?.StaffId}")" Size="md" CloseOnBackdrop="false" DisableClose="_busy">
+        <ChildContent>
+            @if (!string.IsNullOrWhiteSpace(_modalError))
+            {
+                <div class="alert alert-danger py-2 small" role="alert">@_modalError</div>
+            }
+            @if (_reactTarget is not null)
+            {
+                <p class="small mb-3">
+                    Reactivate Focal Person account <strong>@_reactTarget.FullName</strong> (@_reactTarget.StaffId) so they can sign in and access their assigned sector again?
+                </p>
+                <div class="mb-2">
+                    <label for="re-sec" class="form-label fw-semibold">Assigned Sector Upon Reactivation</label>
+                    <select id="re-sec" class="form-select" @bind="_reactSector" disabled="@_busy">
+                        <option value="">Keep Unassigned / Direct Only</option>
+                        @foreach (var opt in UserMgmt.AssignableSectorOptions)
+                        {
+                            <option value="@opt.StorageValue">@opt.DisplayLabel</option>
+                        }
+                    </select>
+                </div>
+            }
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="() => _reactOpen = false">Cancel</button>
+            <button type="button" class="btn btn-una-primary" disabled="@_busy" @onclick="ConfirmReactivateAsync">
+                @(_busy ? "Reactivating…" : "Reactivate Account")
+            </button>
+        </Footer>
+    </UnaModal>
+</AccessGuard>
+
+@code {
+    private FocalUserQuery _query = new() { PageSize = Paging.ManagementPageSize };
+    private string _sectorFilter = "";
+    private string _statusFilter = "";
+    private FocalUserSummaryStats? _summary;
+    private PagedResult<FocalUserRow>? _page;
+    private string? _banner;
+    private bool _bannerError;
+    private string? _error;
+    private string? _modalError;
+    private bool _busy;
+
+    private bool _createOpen;
+    private CreateFocalPersonRequest _createForm = new();
+
+    private bool _tempPwOpen;
+    private string _tempPwTitle = "Temporary Password Issued";
+    private string _tempPwStaffId = "";
+    private string _tempPwFullName = "";
+    private string _tempPwUsername = "";
+    private string _tempPwEmail = "";
+    private string _tempPwValue = "";
+    private bool _tempPwCopied;
+
+    private bool _viewOpen;
+    private string _viewTab = "profile";
+    private FocalUserDetail? _viewDetail;
+    private PagedResult<AuditRow>? _activityPage;
+
+    private bool _editOpen;
+    private FocalUserRow? _editTarget;
+    private UpdateFocalPersonRequest _editForm = new();
+
+    private bool _assignOpen;
+    private FocalUserRow? _assignTarget;
+    private string _assignSector = "";
+
+    private bool _resetOpen;
+    private FocalUserRow? _resetTarget;
+
+    private bool _deactOpen;
+    private DeactivationImpact? _deactImpact;
+    private string _deactReassignId = "";
+
+    private bool _reactOpen;
+    private FocalUserRow? _reactTarget;
+    private string _reactSector = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Breadcrumbs.SetForRole(UserRole.Administrator, new BreadcrumbItem("User Management", null));
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        _query.Sector = string.IsNullOrWhiteSpace(_sectorFilter) ? null : _sectorFilter;
+        _query.IsActive = _statusFilter switch
+        {
+            "active" => true,
+            "inactive" => false,
+            _ => null
+        };
+
+        var res = await UserMgmt.ListAsync(_query);
+        if (!res.Success)
+        {
+            _error = res.Message;
+            return;
+        }
+        _summary = res.Value!.Summary;
+        _page = res.Value.Rows;
+        _query.Page = _page.Info.Page;
+    }
+
+    private Task OnSearchAsync(ChangeEventArgs e)
+    {
+        _query.Search = e.Value?.ToString();
+        _query.Page = 1;
+        return LoadAsync();
+    }
+
+    private Task OnSectorAsync(ChangeEventArgs e)
+    {
+        _sectorFilter = e.Value?.ToString() ?? "";
+        _query.Page = 1;
+        return LoadAsync();
+    }
+
+    private Task OnStatusAsync(ChangeEventArgs e)
+    {
+        _statusFilter = e.Value?.ToString() ?? "";
+        _query.Page = 1;
+        return LoadAsync();
+    }
+
+    private Task ClearFiltersAsync()
+    {
+        _query.Search = null;
+        _sectorFilter = "";
+        _statusFilter = "";
+        _query.Page = 1;
+        return LoadAsync();
+    }
+
+    private Task OnPageChangedAsync(int page)
+    {
+        _query.Page = page;
+        return LoadAsync();
+    }
+
+    private void OpenCreateModal()
+    {
+        _modalError = null;
+        _createForm = new CreateFocalPersonRequest { IsActive = true, Position = "Social Welfare Officer I" };
+        _createOpen = true;
+    }
+
+    private async Task SubmitCreateAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _modalError = null;
+        try
+        {
+            var res = await UserMgmt.CreateAsync(_createForm);
+            if (!res.Success)
+            {
+                _modalError = res.Message;
+                return;
+            }
+            var created = res.Value!;
+            _createOpen = false;
+            _bannerError = false;
+            _banner = $"Created Focal Person account {created.Account.StaffId} ({created.Account.FullName}) under {SectorCatalog.FormatDisplay(created.Account.Sector)}.";
+            ShowTempPasswordModal("Focal Person Account Created — Temporary Password",
+                created.Account.StaffId, created.Account.FullName, created.Account.Username, created.Account.Email, created.TemporaryPassword);
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void ShowTempPasswordModal(string title, string staffId, string fullName, string username, string email, string tempPassword)
+    {
+        _tempPwTitle = title;
+        _tempPwStaffId = staffId;
+        _tempPwFullName = fullName;
+        _tempPwUsername = username;
+        _tempPwEmail = email;
+        _tempPwValue = tempPassword;
+        _tempPwCopied = false;
+        _tempPwOpen = true;
+    }
+
+    private void CloseTempPasswordModal()
+    {
+        _tempPwValue = "";
+        _tempPwCopied = false;
+        _tempPwOpen = false;
+    }
+
+    private async Task CopyTempPasswordAsync()
+    {
+        if (string.IsNullOrEmpty(_tempPwValue)) return;
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _tempPwValue);
+            _tempPwCopied = true;
+        }
+        catch
+        {
+            _tempPwCopied = false;
+        }
+    }
+
+    private async Task OpenViewModalAsync(string userId)
+    {
+        _modalError = null;
+        _viewTab = "profile";
+        _activityPage = null;
+        var res = await UserMgmt.GetDetailAsync(userId);
+        if (!res.Success)
+        {
+            _bannerError = true;
+            _banner = res.Message;
+            return;
+        }
+        _viewDetail = res.Value!;
+        _viewOpen = true;
+    }
+
+    private async Task OpenActivityTabAsync()
+    {
+        _viewTab = "activity";
+        if (_viewDetail is not null && _activityPage is null)
+            await LoadActivityPageAsync(1);
+    }
+
+    private async Task LoadActivityPageAsync(int page)
+    {
+        if (_viewDetail is null) return;
+        var res = await UserMgmt.GetAccountActivityAsync(_viewDetail.Account.Id, page, Paging.ManagementPageSize);
+        if (res.Success) _activityPage = res.Value!;
+    }
+
+    private void OpenEditModal(FocalUserRow row)
+    {
+        _modalError = null;
+        _editTarget = row;
+        _editForm = new UpdateFocalPersonRequest
+        {
+            FirstName = row.FirstName,
+            MiddleName = row.MiddleName,
+            LastName = row.LastName,
+            Suffix = row.Suffix,
+            Email = row.Email,
+            ContactNumber = row.ContactNumber,
+            Username = row.Username,
+            Position = row.Position
+        };
+        _editOpen = true;
+    }
+
+    private async Task SubmitEditAsync()
+    {
+        if (_busy || _editTarget is null) return;
+        _busy = true;
+        _modalError = null;
+        try
+        {
+            var res = await UserMgmt.UpdateAsync(_editTarget.Id, _editForm);
+            if (!res.Success)
+            {
+                _modalError = res.Message;
+                return;
+            }
+            _editOpen = false;
+            _bannerError = false;
+            _banner = $"Updated account details for {_editTarget.StaffId} ({res.Value!.FullName}).";
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void OpenAssignModal(FocalUserRow row)
+    {
+        _modalError = null;
+        _assignTarget = row;
+        _assignSector = row.Sector ?? "";
+        _assignOpen = true;
+    }
+
+    private async Task SubmitAssignAsync()
+    {
+        if (_busy || _assignTarget is null) return;
+        _busy = true;
+        _modalError = null;
+        try
+        {
+            var res = await UserMgmt.AssignSectorAsync(_assignTarget.Id, _assignSector);
+            if (!res.Success)
+            {
+                _modalError = res.Message;
+                return;
+            }
+            _assignOpen = false;
+            _bannerError = false;
+            _banner = $"Updated sector assignment for {_assignTarget.StaffId} ({_assignTarget.FullName}) to {SectorCatalog.FormatDisplay(_assignSector)}.";
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void OpenResetModal(FocalUserRow row)
+    {
+        _modalError = null;
+        _resetTarget = row;
+        _resetOpen = true;
+    }
+
+    private async Task ConfirmResetPasswordAsync()
+    {
+        if (_busy || _resetTarget is null) return;
+        _busy = true;
+        _modalError = null;
+        try
+        {
+            var res = await UserMgmt.ResetPasswordAsync(_resetTarget.Id);
+            if (!res.Success)
+            {
+                _modalError = res.Message;
+                return;
+            }
+            var outcome = res.Value!;
+            _resetOpen = false;
+            _bannerError = false;
+            _banner = $"Password reset initiated for {outcome.StaffId} ({outcome.FullName}). Active sessions were invalidated.";
+            ShowTempPasswordModal("Password Reset Completed — New Temporary Password",
+                outcome.StaffId, outcome.FullName, outcome.Username, outcome.Email, outcome.TemporaryPassword);
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task OpenDeactivateModalAsync(string userId)
+    {
+        _modalError = null;
+        _deactReassignId = "";
+        var res = await UserMgmt.GetDeactivationImpactAsync(userId);
+        if (!res.Success)
+        {
+            _bannerError = true;
+            _banner = res.Message;
+            return;
+        }
+        _deactImpact = res.Value!;
+        _deactOpen = true;
+    }
+
+    private async Task ConfirmDeactivateAsync()
+    {
+        if (_busy || _deactImpact is null) return;
+        _busy = true;
+        _modalError = null;
+        try
+        {
+            string? repId = string.IsNullOrWhiteSpace(_deactReassignId) ? null : _deactReassignId;
+            var res = await UserMgmt.DeactivateAsync(_deactImpact.UserId, repId);
+            if (!res.Success)
+            {
+                _modalError = res.Message;
+                return;
+            }
+            var outcome = res.Value!;
+            _deactOpen = false;
+            _bannerError = false;
+            _banner = outcome.ClientsTransferredCount > 0
+                ? $"Deactivated account {outcome.StaffId} and transferred {outcome.ClientsTransferredCount} open casework/draft record(s) to {outcome.ReassignedToStaffId} ({outcome.ReassignedToName})."
+                : $"Deactivated account {outcome.StaffId}. Historical records remain preserved read-only.";
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void OpenReactivateModal(FocalUserRow row)
+    {
+        _modalError = null;
+        _reactTarget = row;
+        _reactSector = row.Sector ?? "";
+        _reactOpen = true;
+    }
+
+    private async Task ConfirmReactivateAsync()
+    {
+        if (_busy || _reactTarget is null) return;
+        _busy = true;
+        _modalError = null;
+        try
+        {
+            var res = await UserMgmt.ReactivateAsync(_reactTarget.Id, _reactSector);
+            if (!res.Success)
+            {
+                _modalError = res.Message;
+                return;
+            }
+            _reactOpen = false;
+            _bannerError = false;
+            _banner = $"Reactivated account {_reactTarget.StaffId} ({_reactTarget.FullName}).";
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

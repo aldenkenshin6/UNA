@@ -1,0 +1,406 @@
+@page "/admin/reports"
+@inject ReportService Reports
+@inject AssignmentService Assignments
+@inject ExportService Exports
+@inject FileSaveService FileSaver
+@inject BreadcrumbService Breadcrumbs
+
+<AccessGuard RequiredRole="UserRole.Administrator">
+    <PageTitle>Consolidated Reports — UNA</PageTitle>
+
+    <div class="una-page-header">
+        <div>
+            <h1 class="una-page-title">Consolidated Reports</h1>
+            <p class="una-page-subtitle">Review Focal Person drafts, submitted reports, and approved snapshots. Exports match the active filters.</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="ExportExcelAsync">
+                Export Excel (.xlsx)
+            </button>
+            <button type="button" class="btn btn-una-primary" disabled="@_busy" @onclick="ExportPdfAsync">
+                Export PDF
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_banner))
+    {
+        <div class="alert @(_bannerError ? "alert-danger" : "alert-success")" role="status">@_banner</div>
+    }
+
+    @if (_data is null)
+    {
+        <p class="text-muted">Loading consolidated reports…</p>
+    }
+    else
+    {
+        <!-- Consolidated summary reflects deduplicated counts and separates Monthly vs Quarterly periods -->
+        <section aria-label="Filtered consolidated report totals" class="una-kpi-grid">
+            <div class="una-kpi">
+                <div class="una-kpi__label">Matching Reports</div>
+                <div class="una-kpi__value">@_data.Totals.Reports</div>
+                <div class="una-kpi__note">
+                    @_data.Totals.Drafts draft (@_data.Totals.DraftMetrics.UniqueClients clients) &middot;
+                    @_data.Totals.Submitted submitted (@_data.Totals.SubmittedMetrics.UniqueClients clients) &middot;
+                    @_data.Totals.Approved approved (@_data.Totals.ApprovedMetrics.UniqueClients clients)
+                </div>
+            </div>
+            <div class="una-kpi una-kpi--blue">
+                <div class="una-kpi__label">Unique Clients Served</div>
+                <div class="una-kpi__value">@_data.Totals.TotalClients</div>
+                <div class="una-kpi__note">@_data.Totals.ClosedCases closed &middot; @_data.Totals.TotalVisits visit(s) &middot; @_data.Totals.TotalAssistanceTransactions assistance tx</div>
+            </div>
+            <div class="una-kpi una-kpi--crimson">
+                <div class="una-kpi__label">Unique Service Hours</div>
+                <div class="una-kpi__value">@_data.Totals.TotalServiceHours.ToString("0.##")</div>
+                <div class="una-kpi__note">Deduplicated per unique client</div>
+            </div>
+            <div class="una-kpi una-kpi--success">
+                <div class="una-kpi__label">Period Totals (Separated)</div>
+                <div class="una-kpi__value fs-6 pt-1">
+                    M: @_data.Totals.Monthly.UniqueClients clients &middot; Q: @_data.Totals.Quarterly.UniqueClients clients
+                </div>
+                <div class="una-kpi__note">
+                    Monthly: @_data.Totals.Monthly.TotalServiceHours.ToString("0.##") hrs (@_data.Totals.Monthly.Reports rep) &middot;
+                    Quarterly: @_data.Totals.Quarterly.TotalServiceHours.ToString("0.##") hrs (@_data.Totals.Quarterly.Reports rep)
+                </div>
+            </div>
+        </section>
+
+        @if (_data.Totals.HasMonthlyAndQuarterlyOverlap)
+        {
+            <div class="alert alert-light border small py-2 mb-3" role="status">
+                <strong>Separated Period Aggregations:</strong> Monthly and Quarterly reports cover overlapping months and are <strong>never summed together</strong> in unique client or service-hour totals.
+            </div>
+        }
+
+        <div class="una-card una-card--accent">
+            <div class="una-card__body pb-2">
+                <div class="una-filters">
+                    <div class="una-filter-field" style="flex:2 1 200px;">
+                        <label for="cr-search">Search Focal Person, period, or remarks</label>
+                        <input id="cr-search" type="search" class="form-control" value="@_query.Search" @oninput="OnSearch" placeholder="Search…" />
+                    </div>
+                    <div class="una-filter-field">
+                        <label for="cr-period">Reporting Period</label>
+                        <select id="cr-period" class="form-select" value="@_query.Period" @onchange="OnPeriod">
+                            <option value="">All Periods</option>
+                            @foreach (var p in _periods) { <option value="@p">@p</option> }
+                        </select>
+                    </div>
+                    <div class="una-filter-field">
+                        <label for="cr-type">Type</label>
+                        <select id="cr-type" class="form-select" value="@_typeFilter" @onchange="OnType">
+                            <option value="">All Types</option>
+                            <option value="@ReportType.Monthly">Monthly</option>
+                            <option value="@ReportType.Quarterly">Quarterly</option>
+                        </select>
+                    </div>
+                    <div class="una-filter-field">
+                        <label for="cr-status">Status</label>
+                        <select id="cr-status" class="form-select" value="@_statusFilter" @onchange="OnStatus">
+                            <option value="">All Statuses</option>
+                            <option value="@ReportStatus.Draft">Draft</option>
+                            <option value="@ReportStatus.Submitted">Submitted</option>
+                            <option value="@ReportStatus.Approved">Approved</option>
+                        </select>
+                    </div>
+                    <div class="una-filter-field">
+                        <label for="cr-focal">Focal Person</label>
+                        <select id="cr-focal" class="form-select" value="@_focalFilter" @onchange="OnFocal">
+                            <option value="">All Focal Persons</option>
+                            @foreach (var f in _focals) { <option value="@f.Id">@f.Name</option> }
+                        </select>
+                    </div>
+                    <div>
+                        <button type="button" class="btn btn-outline-secondary" @onclick="ClearAsync">Clear Filters</button>
+                    </div>
+                </div>
+            </div>
+
+            @if (_data.Rows.Items.Count == 0)
+            {
+                <div class="p-3"><div class="una-empty" role="status">No reports match the applied filters.</div></div>
+            }
+            else
+            {
+                <div class="una-table-wrap">
+                    <table class="una-table">
+                        <thead>
+                            <tr>
+                                <th>Focal Person</th>
+                                <th>Period</th>
+                                <th>Type</th>
+                                <th class="text-end">Clients</th>
+                                <th class="text-end">Hours</th>
+                                <th>Focal Remarks</th>
+                                <th>Status</th>
+                                <th>Submitted</th>
+                                <th>Approved</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var r in _data.Rows.Items)
+                            {
+                                var row = r;
+                                <tr>
+                                    <td>
+                                        <div class="fw-semibold" style="color:var(--una-navy);">@row.FocalPersonName</div>
+                                        <div class="small text-muted">@row.Sector</div>
+                                    </td>
+                                    <td class="text-nowrap fw-semibold">@row.Period</td>
+                                    <td>@row.Type.Label()</td>
+                                    <td class="text-end">@row.TotalClients</td>
+                                    <td class="text-end">@row.TotalServiceHours.ToString("0.##")</td>
+                                    <td style="max-width:260px;" class="text-truncate" title="@row.OverallRemarks">
+                                        @(string.IsNullOrWhiteSpace(row.OverallRemarks) ? "—" : row.OverallRemarks)
+                                    </td>
+                                    <td><StatusBadge Report="row.Status" /></td>
+                                    <td class="text-nowrap">@DateDisplay.LocalDate(row.SubmittedAt)</td>
+                                    <td class="text-nowrap">@DateDisplay.LocalDate(row.ApprovedAt)</td>
+                                    <td class="text-nowrap">
+                                        <div class="d-flex gap-1">
+                                            <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => OpenClientsAsync(row.Id)">
+                                                View Clients
+                                            </button>
+                                            @if (row.CanApprove)
+                                            {
+                                                <button type="button" class="btn btn-sm btn-una-crimson" @onclick="() => PromptApprove(row)">
+                                                    Approve
+                                                </button>
+                                            }
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+
+            <PaginationBar Info="_data.Rows.Info"
+                           AlwaysVisible="true"
+                           AriaLabel="Consolidated reports pagination"
+                           OnPageChanged="OnPageChangedAsync" />
+        </div>
+
+        <!-- View Clients (Masked Snapshot) Modal -->
+        <UnaModal @bind-IsOpen="_clientsModalOpen"
+                  Title="@(_detail is null ? "Report Clients" : $"{_detail.FocalPersonName} — {_detail.Period} (Masked Clients)")"
+                  Size="xl">
+            <ChildContent>
+                @if (_detail is not null)
+                {
+                    <div class="row g-2 mb-3 p-3 rounded border bg-light">
+                        <div class="col-md-3"><strong>Status:</strong> <StatusBadge Report="_detail.Status" /></div>
+                        <div class="col-md-3"><strong>Sector:</strong> @_detail.Sector</div>
+                        <div class="col-md-3"><strong>Total Clients:</strong> @_detail.TotalClients</div>
+                        <div class="col-md-3"><strong>Service Hours:</strong> @_detail.TotalServiceHours.ToString("0.##")</div>
+                    </div>
+
+                    <div class="mb-3">
+                        <strong class="d-block mb-1" style="color:var(--una-navy);">Overall Focal Person Remarks</strong>
+                        <div class="p-2 border rounded bg-white">
+                            @(string.IsNullOrWhiteSpace(_detail.OverallRemarks) ? "(No remarks)" : _detail.OverallRemarks)
+                        </div>
+                    </div>
+
+                    <h3 class="h6 fw-bold mb-2" style="color:var(--una-navy);">Saved Client Snapshot — Masked (@_detail.Clients.Info.TotalRecords)</h3>
+                    @if (_detail.Clients.Items.Count == 0)
+                    {
+                        <div class="una-empty">No clients in this report snapshot.</div>
+                    }
+                    else
+                    {
+                        <div class="una-table-wrap border rounded">
+                            <table class="una-table">
+                                <thead>
+                                    <tr>
+                                        <th>Client (Masked)</th>
+                                        <th>Sector</th>
+                                        <th>Concern</th>
+                                        <th>Case Status</th>
+                                        <th class="text-end">Hours</th>
+                                        <th>Individual Remarks</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var c in _detail.Clients.Items)
+                                    {
+                                        <tr>
+                                            <td class="fw-semibold">@c.ClientName</td>
+                                            <td>@c.Sector</td>
+                                            <td>@c.Concern</td>
+                                            <td><StatusBadge Case="c.Status" /></td>
+                                            <td class="text-end">@c.ServiceHours.ToString("0.##")</td>
+                                            <td>@(string.IsNullOrWhiteSpace(c.Remarks) ? "—" : c.Remarks)</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                            <PaginationBar Info="_detail.Clients.Info"
+                                           AlwaysVisible="true"
+                                           AriaLabel="Consolidated client snapshot pagination"
+                                           OnPageChanged="OnDetailPageAsync" />
+                        </div>
+                    }
+                }
+            </ChildContent>
+            <Footer>
+                <button type="button" class="btn btn-una-primary" @onclick="() => _clientsModalOpen = false">Close</button>
+            </Footer>
+        </UnaModal>
+
+        <!-- Approve Confirmation Modal -->
+        <UnaModal @bind-IsOpen="_approveOpen"
+                  Title="Confirm Report Approval"
+                  Size="sm"
+                  CloseOnBackdrop="false"
+                  DisableClose="_busy">
+            <ChildContent>
+                @if (_approveTarget is not null)
+                {
+                    <p>
+                        Approve the <strong>@_approveTarget.Period (@_approveTarget.Type.Label())</strong> accomplishment report submitted by
+                        <strong>@_approveTarget.FocalPersonName</strong>?
+                    </p>
+                    <p class="small text-muted mb-0">
+                        Approving records today's approval date and your Administrator identity, and locks the report as read-only without modifying the saved client snapshot.
+                    </p>
+                }
+            </ChildContent>
+            <Footer>
+                <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="() => _approveOpen = false">Cancel</button>
+                <button type="button" class="btn btn-una-crimson" disabled="@_busy" @onclick="ConfirmApproveAsync">
+                    @(_busy ? "Approving…" : "Approve Report")
+                </button>
+            </Footer>
+        </UnaModal>
+    }
+</AccessGuard>
+
+@code {
+    private IReadOnlyList<string> _periods = Array.Empty<string>();
+    private List<FocalPersonRow> _focals = new();
+    private ConsolidatedQuery _query = new() { PageSize = Paging.ManagementPageSize };
+    private string _typeFilter = "";
+    private string _statusFilter = "";
+    private string _focalFilter = "";
+    private ConsolidatedResult? _data;
+
+    private string? _banner;
+    private bool _bannerError;
+    private bool _busy;
+
+    private bool _clientsModalOpen;
+    private string _detailReportId = "";
+    private ReportDetail? _detail;
+
+    private bool _approveOpen;
+    private ConsolidatedRow? _approveTarget;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Breadcrumbs.SetForRole(UserRole.Administrator, new BreadcrumbItem("Consolidated Reports", null));
+        _periods = Reports.GetPeriods();
+        var fRes = await Assignments.ListFocalPersonsAsync(includeInactive: true);
+        if (fRes.Success) _focals = fRes.Value!;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _query.Type = Enum.TryParse<ReportType>(_typeFilter, out var t) ? t : null;
+        _query.Status = Enum.TryParse<ReportStatus>(_statusFilter, out var s) ? s : null;
+        _query.FocalPersonId = string.IsNullOrWhiteSpace(_focalFilter) ? null : _focalFilter;
+        var res = await Reports.GetConsolidatedAsync(_query);
+        if (!res.Success) { _bannerError = true; _banner = res.Message; }
+        else
+        {
+            _data = res.Value!;
+            _query.Page = _data.Rows.Info.Page;
+        }
+    }
+
+    private Task OnSearch(ChangeEventArgs e) { _query.Search = e.Value?.ToString(); _query.Page = 1; return LoadAsync(); }
+    private Task OnPeriod(ChangeEventArgs e) { _query.Period = e.Value?.ToString(); _query.Page = 1; return LoadAsync(); }
+    private Task OnType(ChangeEventArgs e) { _typeFilter = e.Value?.ToString() ?? ""; _query.Page = 1; return LoadAsync(); }
+    private Task OnStatus(ChangeEventArgs e) { _statusFilter = e.Value?.ToString() ?? ""; _query.Page = 1; return LoadAsync(); }
+    private Task OnFocal(ChangeEventArgs e) { _focalFilter = e.Value?.ToString() ?? ""; _query.Page = 1; return LoadAsync(); }
+
+    private Task ClearAsync()
+    {
+        _query = new ConsolidatedQuery { PageSize = Paging.ManagementPageSize };
+        _typeFilter = ""; _statusFilter = ""; _focalFilter = "";
+        return LoadAsync();
+    }
+
+    private Task OnPageChangedAsync(int page) { _query.Page = page; return LoadAsync(); }
+
+    private async Task OpenClientsAsync(string reportId)
+    {
+        _detailReportId = reportId;
+        var res = await Reports.GetDetailAsync(reportId, 1, Paging.ManagementPageSize);
+        if (!res.Success) { _bannerError = true; _banner = res.Message; return; }
+        _detail = res.Value!;
+        _clientsModalOpen = true;
+    }
+
+    private async Task OnDetailPageAsync(int page)
+    {
+        var res = await Reports.GetDetailAsync(_detailReportId, page, Paging.ManagementPageSize);
+        if (res.Success) _detail = res.Value!;
+    }
+
+    private void PromptApprove(ConsolidatedRow row)
+    {
+        _approveTarget = row;
+        _approveOpen = true;
+    }
+
+    private async Task ConfirmApproveAsync()
+    {
+        if (_approveTarget is null || _busy) return;
+        _busy = true;
+        try
+        {
+            var res = await Reports.ApproveAsync(_approveTarget.Id);
+            _approveOpen = false;
+            _bannerError = !res.Success;
+            _banner = res.Success
+                ? $"Approved {_approveTarget.Period} report for {_approveTarget.FocalPersonName}."
+                : res.Message;
+            if (res.Success) await LoadAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ExportExcelAsync()
+    {
+        _busy = true; _banner = null;
+        try
+        {
+            var res = await Exports.ExportConsolidatedExcelAsync(_query.Clone());
+            if (!res.Success) { _bannerError = true; _banner = res.Message; return; }
+            var saved = await FileSaver.SaveAsync(res.Value!);
+            _bannerError = !saved.Saved;
+            _banner = saved.Message;
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ExportPdfAsync()
+    {
+        _busy = true; _banner = null;
+        try
+        {
+            var res = await Exports.ExportConsolidatedPdfAsync(_query.Clone());
+            if (!res.Success) { _bannerError = true; _banner = res.Message; return; }
+            var saved = await FileSaver.SaveAsync(res.Value!);
+            _bannerError = !saved.Saved;
+            _banner = saved.Message;
+        }
+        finally { _busy = false; }
+    }
+}

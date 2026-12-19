@@ -1,0 +1,41 @@
+@inject ISessionContext Session
+@inject NavigationManager Nav
+
+@if (IsAuthorized)
+{
+    @ChildContent
+}
+else
+{
+    <div class="una-empty" role="alert">
+        Checking access permissions…
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public UserRole RequiredRole { get; set; }
+    [Parameter] public bool AllowPendingPasswordChange { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool IsAuthorized => Session.CurrentUser is { } u
+        && u.Role == RequiredRole
+        && (AllowPendingPasswordChange || !u.RequiresPasswordChange);
+
+    protected override void OnParametersSet()
+    {
+        if (Session.CurrentUser is null)
+        {
+            Nav.NavigateTo("/login", replace: true);
+            return;
+        }
+        if (Session.CurrentUser.RequiresPasswordChange && !AllowPendingPasswordChange)
+        {
+            Nav.NavigateTo("/focal/change-password", replace: true);
+            return;
+        }
+        if (Session.CurrentUser.Role != RequiredRole)
+        {
+            Nav.NavigateTo(AuthService.HomeRoute(Session.CurrentUser), replace: true);
+        }
+    }
+}

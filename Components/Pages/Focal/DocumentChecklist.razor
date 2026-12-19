@@ -1,0 +1,182 @@
+@page "/focal/cases/{Id}/documents"
+@inject ClientService Clients
+@inject DocumentService Documents
+@inject IntakeService Intakes
+@inject BreadcrumbService Breadcrumbs
+@inject NavigationManager Nav
+
+<AccessGuard RequiredRole="UserRole.FocalPerson">
+    <PageTitle>Document Checklist — UNA</PageTitle>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="alert alert-danger" role="alert">@_error</div>
+        <a href="/focal/cases" class="btn btn-outline-secondary">Back to Case Monitoring</a>
+    }
+    else if (_client is null)
+    {
+        <p class="text-muted">Loading document checklist…</p>
+    }
+    else
+    {
+        <div class="una-page-header">
+            <div>
+                <h1 class="una-page-title">Document Checklist</h1>
+                <p class="una-page-subtitle">
+                    Client: <strong>@_client.DisplayName</strong> &middot;
+                    PCN: <strong>@(string.IsNullOrWhiteSpace(_client.Pcn) ? "—" : _client.Pcn)</strong> &middot;
+                    Sector: <strong>@_client.Sector</strong> &middot;
+                    Status: <StatusBadge Case="_client.EffectiveStatus" />
+                </p>
+            </div>
+            <div class="d-flex gap-2 flex-wrap">
+                <a href="/focal/cases/@Id" class="btn btn-outline-secondary">Back to Case Details</a>
+                @if (_client.EffectiveStatus != CaseStatus.PendingDocuments && (!_client.Documents.Any() || _client.DocumentsComplete >= _client.DocumentsTotal))
+                {
+                    <a href="/focal/cases/@Id/intake" class="btn btn-una-primary">Open Intake Interview</a>
+                }
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_banner))
+        {
+            <div class="alert alert-success" role="status">@_banner</div>
+        }
+
+        <div class="alert @(Intakes.Config.HasConfirmedSectorDocuments(_client.Sector) ? "alert-light border" : "alert-info") py-2 small" role="status">
+            @if (Intakes.Config.HasConfirmedSectorDocuments(_client.Sector))
+            {
+                <span><strong>Sector Checklist Configuration:</strong> Confirmed CBSS requirements active for <em>@_client.Sector</em>.</span>
+            }
+            else
+            {
+                <span>
+                    <strong>Checklist Configuration (Pending CBSS Confirmation):</strong>
+                    Using the standard 5-item CBSS fallback checklist for <em>@_client.Sector</em> until sector-specific documentary rules are confirmed. Existing verified document records are preserved.
+                </span>
+            }
+        </div>
+
+        @if (_client.Status == CaseStatus.ReadyForIntake && _client.DocumentsComplete < _client.DocumentsTotal)
+        {
+            <div class="alert alert-warning py-2 small" role="alert">
+                @if (!_client.IntakeCompleted)
+                {
+                    <span>
+                        <strong>Incomplete Required Documents (@_client.DocumentsComplete/@_client.DocumentsTotal):</strong>
+                        Readiness displays as <strong>Pending Documents</strong> until all required documents are marked complete.
+                    </span>
+                }
+                else
+                {
+                    <span>
+                        <strong>Incomplete Required Documents (@_client.DocumentsComplete/@_client.DocumentsTotal):</strong>
+                        Existing case progress is preserved, but intake progression and referrals remain blocked until all required documents are verified complete.
+                    </span>
+                }
+            </div>
+        }
+
+        <div class="una-card una-card--accent">
+            <div class="una-card__header">
+                <h2 class="una-card__title">Required Documents (@_docs.Count(d => d.IsComplete) of @_docs.Count complete)</h2>
+                @if (_client.Status == CaseStatus.Closed)
+                {
+                    <span class="badge text-bg-secondary">Closed &mdash; Read-only</span>
+                }
+            </div>
+            <div class="una-card__body">
+                @if (_client.EffectiveStatus == CaseStatus.PendingDocuments)
+                {
+                    <p class="text-muted mb-3">
+                        Mark every required document as complete (@_docs.Count/@_docs.Count) to mark this case <strong>Ready for Intake</strong>.
+                    </p>
+                }
+
+                <div class="list-group">
+                    @foreach (var doc in _docs)
+                    {
+                        var d = doc;
+                        var checkboxId = $"doc-{d.Id}";
+                        <label for="@checkboxId" class="list-group-item d-flex align-items-center justify-content-between gap-3 py-3" style="cursor:@(_client.Status == CaseStatus.Closed ? "default" : "pointer");">
+                            <div class="d-flex align-items-center gap-3">
+                                <input id="@checkboxId"
+                                       type="checkbox"
+                                       class="form-check-input m-0"
+                                       checked="@d.IsComplete"
+                                       disabled="@(_busy || _client.Status == CaseStatus.Closed)"
+                                       @onchange="(e) => ToggleAsync(d.Id, e.Value is bool b && b)" />
+                                <div>
+                                    <div class="fw-semibold">@d.Name</div>
+                                    @if (d.UpdatedAt is { } u)
+                                    {
+                                        <div class="small text-muted">Updated @DateDisplay.LocalDateTime(u) by @d.UpdatedByName</div>
+                                    }
+                                </div>
+                            </div>
+                            <span class="una-badge @(d.IsComplete ? "una-badge--remarks-added" : "una-badge--pending")">
+                                @(d.IsComplete ? "Complete" : "Missing")
+                            </span>
+                        </label>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+</AccessGuard>
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+
+    private ClientDetail? _client;
+    private List<DocumentRow> _docs = new();
+    private string? _error;
+    private string? _banner;
+    private bool _busy;
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var cRes = await Clients.GetAsync(Id);
+        if (!cRes.Success)
+        {
+            _error = cRes.Message;
+            Breadcrumbs.SetForRole(UserRole.FocalPerson, new BreadcrumbItem("Case Monitoring", "/focal/cases"), new BreadcrumbItem("Document Checklist", null));
+            return;
+        }
+        _client = cRes.Value!;
+        _docs = _client.Documents;
+        Breadcrumbs.SetForRole(UserRole.FocalPerson,
+            new BreadcrumbItem("Case Monitoring", "/focal/cases"),
+            new BreadcrumbItem(_client.DisplayName, $"/focal/cases/{Id}"),
+            new BreadcrumbItem("Document Checklist", null));
+    }
+
+    private async Task ToggleAsync(string docId, bool complete)
+    {
+        _busy = true;
+        _banner = null;
+        try
+        {
+            var prevStatus = _client?.Status;
+            var res = await Documents.SetCompleteAsync(Id, docId, complete);
+            if (!res.Success)
+            {
+                _error = res.Message;
+                return;
+            }
+            await LoadAsync();
+            if (prevStatus == CaseStatus.PendingDocuments && res.Value == CaseStatus.ReadyForIntake)
+                _banner = "All required documents are complete. Case status moved to Ready for Intake.";
+            else if (_client is not null && !_client.IntakeCompleted && _client.DocumentsComplete < _client.DocumentsTotal && _client.EffectiveStatus == CaseStatus.PendingDocuments)
+                _banner = $"Document checklist updated ({_client.DocumentsComplete}/{_client.DocumentsTotal}). Case readiness is Pending Documents until all required items are complete.";
+            else
+                _banner = "Document checklist updated.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

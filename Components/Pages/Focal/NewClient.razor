@@ -1,0 +1,423 @@
+@page "/focal/new-client"
+@using System.Text.Json
+@inject ClientService Clients
+@inject IntakeService Intakes
+@inject IClock Clock
+@inject ISessionContext Session
+@inject BreadcrumbService Breadcrumbs
+@inject NavigationManager Nav
+
+<AccessGuard RequiredRole="UserRole.FocalPerson">
+    <NavigationLock ConfirmExternalNavigation="@HasUnsavedChanges"
+                    OnBeforeInternalNavigation="OnBeforeInternalNavigation" />
+    <PageTitle>New Client Registration — UNA</PageTitle>
+
+    <div class="una-page-header">
+        <div>
+            <h1 class="una-page-title">New Client Registration</h1>
+            <p class="una-page-subtitle">Register a new CBSS client and initialize their required document checklist.</p>
+        </div>
+        <a href="/focal/cases" class="btn btn-outline-secondary">Cancel</a>
+    </div>
+
+    @if (_errors.Count > 0)
+    {
+        <div class="alert alert-danger" role="alert">
+            <strong>Please review the following before registering:</strong>
+            <ul class="mb-0 mt-1">
+                @foreach (var err in _errors)
+                {
+                    <li>@err</li>
+                }
+            </ul>
+            @if (_errors.Any(e => e.Contains("Returning Client", StringComparison.OrdinalIgnoreCase)))
+            {
+                <div class="mt-2">
+                    <a href="/focal/intake" class="btn btn-sm btn-outline-danger">Go to Returning Client Search</a>
+                </div>
+            }
+        </div>
+    }
+
+    @if (_potentialDuplicates.Count > 0)
+    {
+        <div class="alert alert-warning border-warning" role="alert">
+            <h2 class="h6 fw-bold mb-1">Potential Duplicate Client Detected (Verification Required)</h2>
+            <p class="small mb-2">
+                An existing client matches the entered name and age. Do not create a duplicate record if this is the same person:
+            </p>
+            <ul class="small mb-3">
+                @foreach (var match in _potentialDuplicates)
+                {
+                    <li>
+                        <strong>@match.DisplayName</strong> &middot;
+                        PCN: @(string.IsNullOrWhiteSpace(match.Pcn) ? "Restricted (different sector)" : match.Pcn) &middot;
+                        Age @match.Age &middot;
+                        Sector: @match.Sector
+                    </li>
+                }
+            </ul>
+            <div class="d-flex flex-wrap gap-2">
+                <a href="/focal/intake" class="btn btn-sm btn-una-primary">Open Returning Client Intake</a>
+                <button type="button" class="btn btn-sm btn-outline-danger" disabled="@_submitting" @onclick="ConfirmDistinctAndSubmitAsync">
+                    Verified Separate Individual — Register Anyway
+                </button>
+            </div>
+        </div>
+    }
+
+    <form class="una-card una-card--accent" @onsubmit="SubmitAsync" @onsubmit:preventDefault novalidate>
+        <div class="una-card__header">
+            <h2 class="una-card__title">Client &amp; Filing Identity</h2>
+            <span class="small text-muted">Fields marked with <span class="text-danger fw-bold">*</span> are required.</span>
+        </div>
+
+        <div class="una-card__body">
+            <div class="form-check mb-4 p-3 rounded border bg-light">
+                <input id="has-rep" type="checkbox" class="form-check-input ms-0 me-2" @bind="_hasRepresentative" />
+                <label for="has-rep" class="form-check-label fw-semibold">
+                    A representative is filing on behalf of the beneficiary
+                </label>
+                <div class="form-text ms-4">
+                    When checked, enter the <strong>beneficiary</strong> as the client record below. The representative's details are preserved separately in the intake record.
+                </div>
+            </div>
+
+            @if (_hasRepresentative)
+            {
+                <fieldset class="border rounded p-3 mb-4">
+                    <legend class="float-none w-auto px-2 fs-6 fw-bold" style="color:var(--una-navy);">
+                        Representative Information
+                    </legend>
+                    <div class="row g-3">
+                        <div class="col-md-3">
+                            <label for="rep-first" class="form-label fw-semibold una-required">Representative First Name</label>
+                            <input id="rep-first" class="form-control" @bind="_rep.FirstName" />
+                        </div>
+                        <div class="col-md-3">
+                            <label for="rep-mid" class="form-label fw-semibold">Representative Middle Name</label>
+                            <input id="rep-mid" class="form-control" @bind="_rep.MiddleName" />
+                        </div>
+                        <div class="col-md-4">
+                            <label for="rep-last" class="form-label fw-semibold una-required">Representative Last Name</label>
+                            <input id="rep-last" class="form-control" @bind="_rep.LastName" />
+                        </div>
+                        <div class="col-md-2">
+                            <label for="rep-ext" class="form-label fw-semibold">Extension</label>
+                            <input id="rep-ext" class="form-control" @bind="_rep.Extension" placeholder="Jr., Sr." />
+                        </div>
+                        <div class="col-md-6">
+                            <label for="rep-rel" class="form-label fw-semibold una-required">Relationship to Beneficiary</label>
+                            <input id="rep-rel" class="form-control" @bind="_rep.Relationship" placeholder="e.g., Parent, Spouse, Sibling" />
+                        </div>
+                        <div class="col-md-6">
+                            <label for="rep-contact" class="form-label fw-semibold">Representative Mobile Number</label>
+                            <input id="rep-contact" class="form-control" @bind="_rep.ContactNumber" placeholder="09XXXXXXXXX" />
+                        </div>
+                    </div>
+                </fieldset>
+            }
+
+            <h3 class="h6 fw-bold mb-3" style="color:var(--una-navy);">
+                @(_hasRepresentative ? "Beneficiary (Actual Client) Details" : "Client Details")
+            </h3>
+
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label for="c-pcn" class="form-label fw-semibold">Program Client Number (PCN) <span class="small text-muted">(auto-generated)</span></label>
+                    <input id="c-pcn" type="text" class="form-control" value="@($"Auto-generated upon registration (0011-{(_form.RegisteredDate ?? Clock.Today):yyyyMMdd}-NNNN)")" readonly disabled />
+                    <div class="form-text">Permanent Program Client Number with leading zeroes preserved; cannot be altered.</div>
+                </div>
+                <div class="col-md-4">
+                    <label for="c-office" class="form-label fw-semibold">DSWD Office</label>
+                    <input id="c-office" class="form-control" value="@Intakes.Config.DefaultOffice" readonly />
+                </div>
+                <div class="col-md-4">
+                    <label for="c-focal" class="form-label fw-semibold">Assigned Focal Person</label>
+                    <input id="c-focal" class="form-control" value="@(Session.CurrentUser?.Name ?? "")" readonly />
+                </div>
+
+                <div class="col-md-3">
+                    <label for="c-first" class="form-label fw-semibold una-required">First Name</label>
+                    <input id="c-first" class="form-control" @bind="_form.FirstName" />
+                </div>
+                <div class="col-md-3">
+                    <label for="c-mid" class="form-label fw-semibold">Middle Name</label>
+                    <input id="c-mid" class="form-control" @bind="_form.MiddleName" />
+                </div>
+                <div class="col-md-4">
+                    <label for="c-last" class="form-label fw-semibold una-required">Last Name</label>
+                    <input id="c-last" class="form-control" @bind="_form.LastName" />
+                </div>
+                <div class="col-md-2">
+                    <label for="c-ext" class="form-label fw-semibold">Extension / Suffix</label>
+                    <input id="c-ext" class="form-control" @bind="_form.Extension" placeholder="Jr., Sr., III" />
+                </div>
+
+                <div class="col-md-3">
+                    <label for="c-dob" class="form-label fw-semibold">Birthdate (MM/DD/YYYY)</label>
+                    <input id="c-dob" type="date" class="form-control"
+                           disabled="@_form.BirthdateUnknown"
+                           value="@FormatDateInput(_form.DateOfBirth)"
+                           @onchange="OnBirthdateChanged" />
+                    <div class="form-check mt-1">
+                        <input id="c-dob-unk" type="checkbox" class="form-check-input"
+                               checked="@_form.BirthdateUnknown"
+                               @onchange="OnBirthdateUnknownChanged" />
+                        <label for="c-dob-unk" class="form-check-label small">Birthdate unknown</label>
+                    </div>
+                </div>
+                <div class="col-md-2">
+                    <label for="c-age" class="form-label fw-semibold una-required">@(_form.BirthdateUnknown ? "Reported Age" : "Age")</label>
+                    <input id="c-age" type="number" min="0" max="120" class="form-control"
+                           readonly="@(!_form.BirthdateUnknown && _form.DateOfBirth is not null)"
+                           @bind="_form.Age" />
+                </div>
+                <div class="col-md-2">
+                    <label for="c-sex" class="form-label fw-semibold una-required">Sex</label>
+                    <select id="c-sex" class="form-select" @bind="_form.Sex">
+                        <option value="">Select sex…</option>
+                        @foreach (var s in Lists.SexOptions)
+                        {
+                            <option value="@s">@s</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label for="c-civil" class="form-label fw-semibold una-required">Civil Status</label>
+                    <select id="c-civil" class="form-select" @bind="_form.CivilStatus">
+                        <option value="">Select…</option>
+                        @foreach (var cs in Lists.CivilStatuses)
+                        {
+                            <option value="@cs">@cs</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label for="c-contact" class="form-label fw-semibold una-required">Mobile Number</label>
+                    <input id="c-contact" type="text" class="form-control" @bind="_form.ContactNumber" placeholder="09171234567 or +639171234567" />
+                </div>
+
+                <div class="col-12">
+                    <label for="c-address" class="form-label fw-semibold una-required">Complete Address</label>
+                    <input id="c-address" class="form-control" value="@_form.Address" @onchange="OnCompleteAddressChanged" placeholder="House No. & Street, Barangay, City/Municipality, Province, Region" />
+                </div>
+                <div class="col-md-3">
+                    <label for="c-addr-st" class="form-label fw-semibold">House No. &amp; Street</label>
+                    <input id="c-addr-st" class="form-control form-control-sm" value="@_form.HouseNumberStreet" @onchange="e => OnAddressPartChanged(() => _form.HouseNumberStreet = e.Value?.ToString() ?? string.Empty)" />
+                </div>
+                <div class="col-md-3">
+                    <label for="c-addr-brgy" class="form-label fw-semibold">Barangay</label>
+                    <input id="c-addr-brgy" class="form-control form-control-sm" value="@_form.Barangay" @onchange="e => OnAddressPartChanged(() => _form.Barangay = e.Value?.ToString() ?? string.Empty)" />
+                </div>
+                <div class="col-md-2">
+                    <label for="c-addr-city" class="form-label fw-semibold">City / Municipality</label>
+                    <input id="c-addr-city" class="form-control form-control-sm" value="@_form.CityMunicipality" @onchange="e => OnAddressPartChanged(() => _form.CityMunicipality = e.Value?.ToString() ?? string.Empty)" />
+                </div>
+                <div class="col-md-2">
+                    <label for="c-addr-prov" class="form-label fw-semibold">Province / District</label>
+                    <input id="c-addr-prov" class="form-control form-control-sm" value="@_form.ProvinceDistrict" @onchange="e => OnAddressPartChanged(() => _form.ProvinceDistrict = e.Value?.ToString() ?? string.Empty)" />
+                </div>
+                <div class="col-md-2">
+                    <label for="c-addr-reg" class="form-label fw-semibold">Region</label>
+                    <input id="c-addr-reg" class="form-control form-control-sm" value="@_form.Region" @onchange="e => OnAddressPartChanged(() => _form.Region = e.Value?.ToString() ?? string.Empty)" />
+                </div>
+
+                <div class="col-md-4">
+                    <label for="c-sector" class="form-label fw-semibold una-required">Sector</label>
+                    <select id="c-sector" class="form-select" @bind="_form.Sector">
+                        <option value="">Select sector…</option>
+                        @foreach (var opt in SectorCatalog.AssignableOptions)
+                        {
+                            <option value="@opt.StorageValue">@opt.DisplayLabel</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label for="c-concern" class="form-label fw-semibold una-required">Presenting Concern</label>
+                    <select id="c-concern" class="form-select" @bind="_form.Concern">
+                        <option value="">Select concern…</option>
+                        @foreach (var con in Lists.Concerns)
+                        {
+                            <option value="@con">@con</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label for="c-regdate" class="form-label fw-semibold una-required">Registration Date (MM/DD/YYYY)</label>
+                    <div class="input-group">
+                        <input id="c-regdate" type="date" class="form-control"
+                               value="@FormatDateInput(_form.RegisteredDate)"
+                               @onchange="OnRegisteredDateChanged" />
+                        <span class="input-group-text small">@DateDisplay.Date(_form.RegisteredDate)</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="una-card__header border-top bg-light justify-content-end">
+            <a href="/focal/cases" class="btn btn-outline-secondary">Cancel</a>
+            <button type="submit" class="btn btn-una-primary" disabled="@_submitting">
+                @(_submitting ? "Registering Client…" : "Register Client & Continue to Checklist")
+            </button>
+        </div>
+    </form>
+
+    <UnaModal @bind-IsOpen="_leaveModalOpen" Title="Unsaved Registration Changes" Size="sm" CloseOnBackdrop="false">
+        <ChildContent>
+            <p class="mb-0">You have unsaved client registration entries. Leave this page without registering?</p>
+        </ChildContent>
+        <Footer>
+            <button type="button" class="btn btn-outline-secondary" @onclick="CancelLeavePage">Stay on Page</button>
+            <button type="button" class="btn btn-una-crimson" @onclick="ConfirmLeavePage">Leave Without Saving</button>
+        </Footer>
+    </UnaModal>
+</AccessGuard>
+
+@code {
+    private RegisterClientRequest _form = new();
+    private RepresentativeInfo _rep = new();
+    private bool _hasRepresentative;
+    private bool _submitting;
+    private List<string> _errors = new();
+    private List<PotentialDuplicateClient> _potentialDuplicates = new();
+    private string _initialSnapshot = "";
+    private bool _allowNavigationOnce;
+    private bool _leaveModalOpen;
+    private string? _pendingTargetLocation;
+
+    protected override void OnInitialized()
+    {
+        Breadcrumbs.SetForRole(UserRole.FocalPerson, new BreadcrumbItem("New Client", null));
+        _form.Sector = Session.CurrentUser?.Sector ?? "";
+        _form.RegisteredDate = Clock.Today;
+        _initialSnapshot = CaptureSnapshot();
+    }
+
+    private string CaptureSnapshot() => JsonSerializer.Serialize(new { _form, _rep, _hasRepresentative });
+    private bool HasUnsavedChanges => !_submitting && !string.Equals(CaptureSnapshot(), _initialSnapshot, StringComparison.Ordinal);
+
+    private void OnBeforeInternalNavigation(LocationChangingContext context)
+    {
+        if (_allowNavigationOnce || !HasUnsavedChanges) return;
+        context.PreventNavigation();
+        _pendingTargetLocation = context.TargetLocation;
+        _leaveModalOpen = true;
+    }
+
+    private void CancelLeavePage()
+    {
+        _leaveModalOpen = false;
+        _pendingTargetLocation = null;
+    }
+
+    private void ConfirmLeavePage()
+    {
+        var target = _pendingTargetLocation;
+        _leaveModalOpen = false;
+        _pendingTargetLocation = null;
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            _allowNavigationOnce = true;
+            Nav.NavigateTo(target);
+        }
+    }
+
+    private void OnBirthdateChanged(ChangeEventArgs e)
+    {
+        _form.DateOfBirth = DateTime.TryParse(e.Value?.ToString(), out var d) ? d.Date : null;
+        RecalculateAgeFromDob();
+    }
+
+    private void OnBirthdateUnknownChanged(ChangeEventArgs e)
+    {
+        _form.BirthdateUnknown = e.Value is bool b && b;
+        if (_form.BirthdateUnknown)
+        {
+            _form.DateOfBirth = null;
+        }
+        else
+        {
+            RecalculateAgeFromDob();
+        }
+    }
+
+    private void OnCompleteAddressChanged(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString() ?? "";
+        _form.Address = Text.NormalizeSpaces(raw);
+        var parsed = AddressHelper.Parse(_form.Address);
+        _form.HouseNumberStreet = parsed.Street;
+        _form.Barangay = parsed.Barangay;
+        _form.CityMunicipality = parsed.City;
+        _form.ProvinceDistrict = parsed.Province;
+        _form.Region = parsed.Region;
+    }
+
+    private void OnAddressPartChanged(Action assignPart)
+    {
+        assignPart();
+        _form.Address = AddressHelper.Compose(
+            _form.HouseNumberStreet,
+            _form.Barangay,
+            _form.CityMunicipality,
+            _form.ProvinceDistrict,
+            _form.Region);
+    }
+
+    private void OnRegisteredDateChanged(ChangeEventArgs e)
+    {
+        _form.RegisteredDate = DateTime.TryParse(e.Value?.ToString(), out var d) ? d.Date : null;
+        RecalculateAgeFromDob();
+    }
+
+    private void RecalculateAgeFromDob()
+    {
+        if (_form.BirthdateUnknown || _form.DateOfBirth is null) return;
+        var refDate = (_form.RegisteredDate ?? Clock.Today).Date;
+        _form.Age = IntakeCalculations.CompletedYears(_form.DateOfBirth, refDate);
+    }
+
+    private Task SubmitAsync()
+    {
+        _form.ConfirmPotentialDuplicate = false;
+        return ExecuteRegisterAsync();
+    }
+
+    private Task ConfirmDistinctAndSubmitAsync()
+    {
+        _form.ConfirmPotentialDuplicate = true;
+        return ExecuteRegisterAsync();
+    }
+
+    private async Task ExecuteRegisterAsync()
+    {
+        if (_submitting) return;
+        _submitting = true;
+        _errors.Clear();
+        _potentialDuplicates.Clear();
+
+        try
+        {
+            _form.Representative = _hasRepresentative ? _rep : null;
+            var res = await Clients.RegisterAsync(_form);
+            if (!res.Success)
+            {
+                if (res.RequiresDuplicateConfirmation && res.DuplicateMatches.Count > 0)
+                    _potentialDuplicates = res.DuplicateMatches;
+                else
+                    _errors = res.Errors;
+                return;
+            }
+            _allowNavigationOnce = true;
+            Session.SelectedClientId = res.Value;
+            Nav.NavigateTo($"/focal/cases/{res.Value}/documents");
+        }
+        finally
+        {
+            _submitting = false;
+        }
+    }
+
+    private static string FormatDateInput(DateTime? d) => d?.ToString("yyyy-MM-dd") ?? "";
+}

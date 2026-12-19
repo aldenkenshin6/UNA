@@ -1,0 +1,243 @@
+@page "/admin/clients/{Id}"
+@inject ClientService Clients
+@inject BreadcrumbService Breadcrumbs
+
+<AccessGuard RequiredRole="UserRole.Administrator">
+    <PageTitle>@(_client?.DisplayName ?? "Client Details") — UNA</PageTitle>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="alert alert-danger" role="alert">@_error</div>
+        <a href="/admin/clients" class="btn btn-outline-secondary">Back to All Clients</a>
+    }
+    else if (_client is null)
+    {
+        <p class="text-muted">Loading masked client details…</p>
+    }
+    else
+    {
+        <div class="una-page-header">
+            <div>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <h1 class="una-page-title">@_client.DisplayName</h1>
+                    <StatusBadge Case="_client.Status" />
+                </div>
+                <p class="una-page-subtitle">
+                    Record #@_client.Id &middot; Masked identity view for Administrator oversight (PCN restricted)
+                </p>
+            </div>
+            <a href="/admin/clients" class="btn btn-outline-secondary">Back to All Clients</a>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-lg-6">
+                <div class="una-card una-card--accent h-100">
+                    <div class="una-card__header">
+                        <h2 class="una-card__title">Client Profile (Masked)</h2>
+                    </div>
+                    <div class="una-card__body">
+                        <dl class="row mb-0">
+                            <dt class="col-sm-4">Client Name</dt><dd class="col-sm-8 fw-semibold">@_client.DisplayName</dd>
+                            <dt class="col-sm-4">Age / Sex</dt><dd class="col-sm-8">@_client.Age &middot; @_client.Sex</dd>
+                            <dt class="col-sm-4">Civil Status</dt><dd class="col-sm-8">@_client.CivilStatus</dd>
+                            <dt class="col-sm-4">Sector</dt><dd class="col-sm-8">@_client.Sector</dd>
+                            <dt class="col-sm-4">Concern</dt><dd class="col-sm-8">@_client.Concern</dd>
+                            <dt class="col-sm-4">Assigned Focal</dt><dd class="col-sm-8">@_client.AssignedFocalPersonName</dd>
+                            <dt class="col-sm-4">Registered Date</dt><dd class="col-sm-8">@DateDisplay.Date(_client.RegisteredDate)</dd>
+                            <dt class="col-sm-4">Confirmed Date</dt><dd class="col-sm-8">@DateDisplay.Date(_client.ConfirmedDate)</dd>
+                            <dt class="col-sm-4">Closed Date</dt><dd class="col-sm-8">@DateDisplay.Date(_client.ClosedDate)</dd>
+                            <dt class="col-sm-4">Service Hours</dt><dd class="col-sm-8">@_client.ServiceHours.ToString("0.##")</dd>
+                        </dl>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="una-card una-card--accent h-100">
+                    <div class="una-card__header">
+                        <h2 class="una-card__title">Case Progress &amp; Notes</h2>
+                    </div>
+                    <div class="una-card__body">
+                        <div class="mb-3">
+                            <strong>Document Progress:</strong> @_client.DocumentsComplete of @_client.DocumentsTotal complete
+                        </div>
+                        <div class="mb-3">
+                            <strong>Intake Interview Status:</strong> @(_client.IntakeCompleted ? "Completed" : "Incomplete")
+                        </div>
+                        <div class="mb-3">
+                            <strong>Case Notes:</strong>
+                            <div class="p-2 border rounded bg-light mt-1">
+                                @(string.IsNullOrWhiteSpace(_client.CaseNotes) ? "—" : _client.CaseNotes)
+                            </div>
+                        </div>
+                        <div>
+                            <strong>Individual Accomplishment Remarks:</strong>
+                            <div class="p-2 border rounded bg-light mt-1">
+                                @(string.IsNullOrWhiteSpace(_client.AccomplishmentRemarks) ? "—" : _client.AccomplishmentRemarks)
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="una-card">
+                    <div class="una-card__header">
+                        <h2 class="una-card__title">Referral Details</h2>
+                    </div>
+                    <div class="una-card__body">
+                        @if (_client.Referrals.Count == 0)
+                        {
+                            <p class="text-muted mb-0">No referrals recorded.</p>
+                        }
+                        else
+                        {
+                            @foreach (var r in _client.Referrals)
+                            {
+                                <div class="border rounded p-2 mb-2 bg-light">
+                                    <div class="fw-semibold">@r.ReceivingOffice</div>
+                                    <div class="small text-muted">@DateDisplay.Date(r.ReferralDate) &middot; @r.CreatedByName</div>
+                                    @if (!string.IsNullOrWhiteSpace(r.Notes)) { <div class="small mt-1">@r.Notes</div> }
+                                </div>
+                            }
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-6">
+                <div class="una-card">
+                    <div class="una-card__header">
+                        <h2 class="una-card__title">Communication History</h2>
+                    </div>
+                    @if (_client.Communications.Count == 0)
+                    {
+                        <div class="una-card__body"><p class="text-muted mb-0">No communications recorded.</p></div>
+                    }
+                    else
+                    {
+                        var pagedComms = PagedComms;
+                        <div class="una-card__body pb-2">
+                            <div class="una-filters mb-0">
+                                <div class="una-filter-field">
+                                    <label for="admin-comm-q">Search</label>
+                                    <input id="admin-comm-q" class="form-control form-control-sm"
+                                           value="@_commSearch" @oninput="OnCommSearchChanged"
+                                           placeholder="Notes or recorded by…" />
+                                </div>
+                                <div class="una-filter-field">
+                                    <label for="admin-comm-type">Type</label>
+                                    <select id="admin-comm-type" class="form-select form-select-sm"
+                                            value="@_commTypeFilter" @onchange="OnCommTypeChanged">
+                                        <option value="">All Types</option>
+                                        @foreach (var ct in Enum.GetValues<CommunicationType>())
+                                        {
+                                            <option value="@ct.ToString()">@ct.Label()</option>
+                                        }
+                                    </select>
+                                </div>
+                                <div>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ClearCommFilters">Clear</button>
+                                </div>
+                            </div>
+                        </div>
+                        @if (pagedComms.Items.Count == 0)
+                        {
+                            <div class="p-3"><div class="una-empty">No communications match the current filters.</div></div>
+                        }
+                        else
+                        {
+                            <div class="una-table-wrap">
+                                <table class="una-table">
+                                    <thead><tr><th>Date</th><th>Type</th><th>Notes</th><th>By</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var m in pagedComms.Items)
+                                        {
+                                            <tr>
+                                                <td class="text-nowrap">@DateDisplay.Date(m.Date)</td>
+                                                <td>@m.Type.Label()</td>
+                                                <td>@m.Notes</td>
+                                                <td>@m.RecordedByName</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                            <PaginationBar Info="pagedComms.Info"
+                                           AlwaysVisible="true"
+                                           AriaLabel="Communication history pagination"
+                                           OnPageChanged="p => _commPage = p" />
+                        }
+                    }
+                </div>
+            </div>
+        </div>
+    }
+</AccessGuard>
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+    private const int CommPageSize = 12;
+    private ClientDetail? _client;
+    private string? _error;
+    private string _commSearch = "";
+    private string _commTypeFilter = "";
+    private int _commPage = 1;
+
+    private IEnumerable<CommunicationRow> FilteredComms
+    {
+        get
+        {
+            if (_client is null) return Enumerable.Empty<CommunicationRow>();
+            IEnumerable<CommunicationRow> q = _client.Communications;
+            if (!string.IsNullOrWhiteSpace(_commSearch))
+            {
+                var term = _commSearch.Trim();
+                q = q.Where(m =>
+                    m.Notes.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    m.RecordedByName.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+            if (!string.IsNullOrWhiteSpace(_commTypeFilter) && Enum.TryParse<CommunicationType>(_commTypeFilter, out var ct))
+                q = q.Where(m => m.Type == ct);
+            return q;
+        }
+    }
+
+    private PagedResult<CommunicationRow> PagedComms => Paging.Page(FilteredComms, _commPage, CommPageSize);
+
+    private void OnCommSearchChanged(ChangeEventArgs e)
+    {
+        _commSearch = e.Value?.ToString() ?? "";
+        _commPage = 1;
+    }
+
+    private void OnCommTypeChanged(ChangeEventArgs e)
+    {
+        _commTypeFilter = e.Value?.ToString() ?? "";
+        _commPage = 1;
+    }
+
+    private void ClearCommFilters()
+    {
+        _commSearch = "";
+        _commTypeFilter = "";
+        _commPage = 1;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _commPage = 1;
+        var res = await Clients.GetAsync(Id);
+        if (!res.Success)
+        {
+            _error = res.Message;
+            Breadcrumbs.SetForRole(UserRole.Administrator, new BreadcrumbItem("All Clients", "/admin/clients"), new BreadcrumbItem("Not Found", null));
+            return;
+        }
+        _client = res.Value!;
+        // Breadcrumb uses masked name for Administrators.
+        Breadcrumbs.SetForRole(UserRole.Administrator,
+            new BreadcrumbItem("All Clients", "/admin/clients"),
+            new BreadcrumbItem(_client.DisplayName, null));
+    }
+}

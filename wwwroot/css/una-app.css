@@ -1,0 +1,1048 @@
+:root {
+    --una-navy: #0B2A5B;
+    --una-navy-dark: #071D40;
+    --una-navy-light: #173F7D;
+    --una-crimson: #C8102E;
+    --una-crimson-dark: #A00C24;
+    --una-gold: #E0A526;
+    --una-blue: #2E6DB4;
+    --una-bg: #F3F6FA;
+    --una-surface: #FFFFFF;
+    --una-border: #CBD5E1;
+    --una-border-light: #E2E8F0;
+    --una-text: #1E293B;
+    --una-muted: #475569;
+    --una-success: #15803D;
+    --una-success-bg: #DCFCE7;
+    --una-warn: #B45309;
+    --una-warn-bg: #FEF3C7;
+    --una-info: #1D4ED8;
+    --una-info-bg: #DBEAFE;
+    --una-danger: #B91C1C;
+    --una-danger-bg: #FEE2E2;
+}
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    font-family: 'Open Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: var(--una-bg);
+    color: var(--una-text);
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+/* Focus indicators */
+:focus-visible {
+    outline: 3px solid var(--una-blue);
+    outline-offset: 2px;
+}
+
+/* App Shell */
+.una-shell {
+    display: flex;
+    min-height: 100vh;
+}
+
+.una-sidebar {
+    width: 268px;
+    flex-shrink: 0;
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    height: 100vh;
+    overflow-y: auto;
+    background: linear-gradient(180deg, #0D2D62 0%, var(--una-navy-dark) 100%);
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    border-right: 3px solid var(--una-crimson);
+    box-shadow: 2px 0 12px rgba(7, 29, 64, 0.16);
+}
+
+.una-brand {
+    padding: 1.1rem 1.15rem 1rem;
+    background: rgba(7, 29, 64, 0.35);
+}
+
+.una-brand__top {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.una-brand__logo {
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: #fff;
+    padding: 3px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+
+.una-brand__logo img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: 50%;
+    display: block;
+}
+
+.una-brand__text {
+    min-width: 0;
+    flex: 1;
+}
+
+.una-brand__title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+.una-brand__badge {
+    display: inline-block;
+    background: var(--una-crimson);
+    color: #fff;
+    font-weight: 700;
+    font-size: 0.64rem;
+    letter-spacing: 0.06em;
+    padding: 0.14rem 0.42rem;
+    border-radius: 4px;
+    text-transform: uppercase;
+    line-height: 1.2;
+}
+
+.una-brand__title {
+    font-size: 1.32rem;
+    font-weight: 800;
+    margin: 0;
+    letter-spacing: 0.04em;
+    line-height: 1.1;
+    color: #fff;
+}
+
+.una-brand__sub {
+    font-size: 0.73rem;
+    color: rgba(255, 255, 255, 0.78);
+    margin: 0.25rem 0 0;
+    line-height: 1.25;
+}
+
+.una-brand-tricolor {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    height: 3px;
+    width: 100%;
+    flex-shrink: 0;
+}
+
+.una-nav-wrap {
+    padding: 0.95rem 0.75rem 0.75rem;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+.una-nav-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: rgba(255, 255, 255, 0.5);
+    padding: 0 0.65rem 0.45rem;
+}
+
+.una-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+}
+
+.una-nav__link {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: 0.45rem;
+    color: rgba(255, 255, 255, 0.86);
+    text-decoration: none;
+    font-weight: 500;
+    font-size: 0.91rem;
+    border-left: 3px solid transparent;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.una-nav__icon {
+    width: 20px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    opacity: 0.88;
+}
+
+.una-nav__text {
+    line-height: 1.25;
+}
+
+.una-nav__link:hover {
+    background: rgba(255, 255, 255, 0.11);
+    color: #fff;
+}
+
+.una-nav__link:hover .una-nav__icon {
+    opacity: 1;
+}
+
+.una-nav__link--active,
+.una-nav__link--active:hover {
+    background: #ffffff;
+    color: var(--una-navy-dark);
+    font-weight: 700;
+    border-left: 4px solid var(--una-crimson);
+    box-shadow: 0 3px 10px rgba(4, 16, 38, 0.35);
+}
+
+.una-nav__link--active .una-nav__icon,
+.una-nav__link--active:hover .una-nav__icon {
+    opacity: 1;
+    color: var(--una-crimson);
+}
+
+.una-sidebar__footer {
+    padding: 0.95rem 1rem 1rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(4, 16, 38, 0.35);
+}
+
+.una-user-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    margin-bottom: 0.75rem;
+}
+
+.una-user-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    color: #fff;
+    font-weight: 700;
+    font-size: 0.78rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.una-user-meta {
+    min-width: 0;
+    flex: 1;
+}
+
+.una-user-name {
+    font-weight: 600;
+    font-size: 0.9rem;
+    color: #fff;
+    line-height: 1.25;
+}
+
+.una-user-role {
+    font-size: 0.74rem;
+    color: rgba(255, 255, 255, 0.75);
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    margin-top: 0.15rem;
+}
+
+.una-user-sector {
+    color: rgba(255, 255, 255, 0.62);
+    font-size: 0.71rem;
+    line-height: 1.25;
+}
+
+.una-logout-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    font-weight: 600;
+    border-color: rgba(255, 255, 255, 0.35);
+}
+
+.una-logout-btn:hover {
+    background: rgba(200, 16, 46, 0.9);
+    border-color: var(--una-crimson);
+    color: #fff;
+}
+
+.una-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.una-topbar {
+    background: var(--una-surface);
+    border-bottom: 1px solid var(--una-border-light);
+    padding: 0.75rem 1.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.una-breadcrumb {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.875rem;
+}
+
+.una-breadcrumb a {
+    color: var(--una-navy);
+    text-decoration: none;
+    font-weight: 500;
+}
+
+.una-breadcrumb a:hover {
+    text-decoration: underline;
+    color: var(--una-crimson);
+}
+
+.una-breadcrumb__sep {
+    color: var(--una-muted);
+    user-select: none;
+}
+
+.una-breadcrumb__current {
+    color: var(--una-muted);
+    font-weight: 600;
+}
+
+.una-content {
+    padding: 1.5rem;
+    flex: 1;
+    min-width: 0;
+}
+
+/* Page headers & cards */
+.una-page-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 1.25rem;
+}
+
+.una-page-title {
+    color: var(--una-navy);
+    font-size: 1.5rem;
+    font-weight: 700;
+    margin: 0;
+}
+
+.una-page-subtitle {
+    color: var(--una-muted);
+    margin: 0.25rem 0 0;
+    font-size: 0.92rem;
+}
+
+.una-card {
+    background: var(--una-surface);
+    border: 1px solid var(--una-border-light);
+    border-radius: 0.5rem;
+    box-shadow: 0 1px 2px rgba(11, 42, 91, 0.04);
+    margin-bottom: 1.25rem;
+}
+
+.una-card--accent {
+    border-top: 3px solid var(--una-crimson);
+}
+
+.una-card__header {
+    padding: 0.9rem 1.25rem;
+    border-bottom: 1px solid var(--una-border-light);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.una-card__title {
+    margin: 0;
+    color: var(--una-navy);
+    font-size: 1.05rem;
+    font-weight: 600;
+}
+
+.una-card__body {
+    padding: 1.25rem;
+}
+
+/* KPI grid */
+.una-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+}
+
+.una-kpi {
+    background: var(--una-surface);
+    border: 1px solid var(--una-border-light);
+    border-left: 4px solid var(--una-navy);
+    border-radius: 0.5rem;
+    padding: 1rem 1.15rem;
+}
+
+.una-kpi--crimson {
+    border-left-color: var(--una-crimson);
+}
+
+.una-kpi--success {
+    border-left-color: var(--una-success);
+}
+
+.una-kpi--warn {
+    border-left-color: var(--una-warn);
+}
+
+.una-kpi--blue {
+    border-left-color: var(--una-blue);
+}
+
+.una-kpi__label {
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--una-muted);
+    font-weight: 600;
+}
+
+.una-kpi__value {
+    font-size: 1.7rem;
+    font-weight: 700;
+    color: var(--una-navy);
+    line-height: 1.2;
+    margin-top: 0.25rem;
+}
+
+.una-kpi__note {
+    font-size: 0.8rem;
+    color: var(--una-muted);
+    margin-top: 0.2rem;
+}
+
+/* Buttons */
+.btn-una-primary {
+    background-color: var(--una-navy);
+    border-color: var(--una-navy);
+    color: #fff;
+    font-weight: 600;
+}
+
+.btn-una-primary:hover:not(:disabled) {
+    background-color: var(--una-navy-light);
+    border-color: var(--una-navy-light);
+    color: #fff;
+}
+
+.btn-una-crimson {
+    background-color: var(--una-crimson);
+    border-color: var(--una-crimson);
+    color: #fff;
+    font-weight: 600;
+}
+
+.btn-una-crimson:hover:not(:disabled) {
+    background-color: var(--una-crimson-dark);
+    border-color: var(--una-crimson-dark);
+    color: #fff;
+}
+
+/* Tables & Clickable Rows */
+.una-table-wrap {
+    overflow-x: auto;
+}
+
+.una-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0;
+}
+
+.una-table thead th {
+    background: #F8FAFC;
+    color: var(--una-navy);
+    font-weight: 600;
+    font-size: 0.82rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding: 0.7rem 0.85rem;
+    border-bottom: 2px solid var(--una-border);
+    white-space: nowrap;
+}
+
+.una-table tbody td {
+    padding: 0.7rem 0.85rem;
+    border-bottom: 1px solid var(--una-border-light);
+    vertical-align: middle;
+}
+
+.una-row-link {
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+}
+
+.una-row-link:hover {
+    background-color: #EEF4FF;
+}
+
+.una-row-link:focus-visible {
+    outline: 3px solid var(--una-blue);
+    outline-offset: -3px;
+    background-color: #EEF4FF;
+}
+
+/* Badges & Passive Status Pills */
+.una-badge {
+    display: inline-block;
+    padding: 0.2rem 0.6rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.una-badge--pending {
+    background: #F1F5F9;
+    color: #334155;
+}
+
+.una-badge--ready {
+    background: #E0F2FE;
+    color: #0369A1;
+}
+
+.una-badge--referred {
+    background: #EDE9FE;
+    color: #5B21B6;
+}
+
+.una-badge--progress {
+    background: var(--una-warn-bg);
+    color: var(--una-warn);
+}
+
+.una-badge--confirmed {
+    background: var(--una-info-bg);
+    color: var(--una-info);
+}
+
+.una-badge--closed {
+    background: var(--una-success-bg);
+    color: var(--una-success);
+}
+
+.una-badge--draft {
+    background: #F1F5F9;
+    color: #334155;
+}
+
+.una-badge--submitted {
+    background: var(--una-warn-bg);
+    color: var(--una-warn);
+}
+
+.una-badge--approved {
+    background: var(--una-success-bg);
+    color: var(--una-success);
+}
+
+.una-badge--remarks-added {
+    background: var(--una-success-bg);
+    color: var(--una-success);
+}
+
+.una-badge--remarks-missing {
+    background: var(--una-danger-bg);
+    color: var(--una-danger);
+}
+
+/* Passive status indicator (never styled as a button) */
+.una-passive-indicator {
+    display: inline-block;
+    padding: 0.2rem 0.6rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    border-radius: 4px;
+    pointer-events: none;
+    user-select: none;
+}
+
+/* Filter bar */
+.una-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: flex-end;
+    margin-bottom: 1rem;
+}
+
+.una-filter-field {
+    min-width: 170px;
+    flex: 1 1 170px;
+}
+
+.una-filter-field label {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--una-navy);
+    margin-bottom: 0.25rem;
+}
+
+/* Pagination */
+.una-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-top: 1px solid var(--una-border-light);
+    background: #F8FAFC;
+    border-radius: 0 0 0.5rem 0.5rem;
+}
+
+.una-pagination__meta {
+    font-size: 0.85rem;
+    color: var(--una-muted);
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.una-pagination__controls {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-wrap: wrap;
+}
+
+.una-page-btn {
+    border: 1px solid var(--una-border);
+    background: #fff;
+    color: var(--una-navy);
+    padding: 0.3rem 0.65rem;
+    border-radius: 0.25rem;
+    font-size: 0.85rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.una-page-btn:hover:not(:disabled) {
+    background: #EEF4FF;
+    border-color: var(--una-navy);
+}
+
+.una-page-btn--active {
+    background: var(--una-navy);
+    border-color: var(--una-navy);
+    color: #fff;
+    font-weight: 700;
+}
+
+.una-page-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+/* Reusable UNA Modal */
+.una-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(7, 29, 64, 0.62);
+    z-index: 1050;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    animation: una-fade-in 0.15s ease-out;
+}
+
+.una-modal {
+    background: #fff;
+    border-radius: 0.5rem;
+    width: 100%;
+    max-height: 90vh;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 20px 45px rgba(7, 29, 64, 0.35);
+    overflow: hidden;
+    animation: una-slide-up 0.15s ease-out;
+}
+
+.una-modal--sm {
+    max-width: 480px;
+}
+
+.una-modal--md {
+    max-width: 680px;
+}
+
+.una-modal--lg {
+    max-width: 920px;
+}
+
+.una-modal--xl {
+    max-width: 1120px;
+}
+
+.una-modal__header {
+    background: var(--una-navy);
+    color: #fff;
+    border-bottom: 4px solid var(--una-crimson);
+    padding: 1rem 1.35rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.una-modal__title {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #fff;
+}
+
+.una-modal__close {
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    color: #fff;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 0.3rem;
+    font-size: 1.15rem;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.una-modal__close:hover {
+    background: rgba(255, 255, 255, 0.15);
+}
+
+.una-modal__body {
+    padding: 1.35rem;
+    overflow-y: auto;
+    flex: 1;
+}
+
+.una-modal__footer {
+    padding: 0.9rem 1.35rem;
+    background: #F8FAFC;
+    border-top: 1px solid var(--una-border-light);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+}
+
+/* Login screen */
+.una-login-page {
+    position: relative;
+    min-height: 100vh;
+    overflow: hidden;
+    background: #0F1E3A;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+}
+
+.una-login-bg {
+    position: fixed;
+    inset: 0;
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    filter: blur(4px) brightness(0.62);
+    transform: scale(1.05);
+    transition: opacity 1.5s ease-in-out;
+    z-index: 0;
+    pointer-events: none;
+}
+
+.una-login-scrim {
+    position: fixed;
+    inset: 0;
+    background: radial-gradient(circle at center, rgba(11, 28, 58, 0.25) 0%, rgba(7, 19, 42, 0.58) 100%);
+    z-index: 1;
+    pointer-events: none;
+}
+
+.una-login-wrap {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    max-width: 396px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.una-login-card {
+    width: 100%;
+    background: #fff;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 22px 55px rgba(0, 0, 0, 0.45);
+}
+
+.una-login-header {
+    background: #1B3058;
+    color: #fff;
+    text-align: center;
+    padding: 1.75rem 1.5rem 1.35rem;
+}
+
+.una-login-logo {
+    width: 60px;
+    height: 60px;
+    margin: 0 auto 0.75rem;
+    border-radius: 50%;
+    background: #fff;
+    padding: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+}
+
+.una-login-logo img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: 50%;
+    display: block;
+}
+
+.una-login-title {
+    margin: 0;
+    font-size: 1.95rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: #fff;
+    line-height: 1.15;
+}
+
+.una-login-subtitle {
+    margin: 0.35rem 0 0;
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.una-login-tagline {
+    margin: 0.2rem 0 0;
+    font-size: 0.74rem;
+    color: rgba(255, 255, 255, 0.76);
+}
+
+.una-login-tricolor {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    height: 4px;
+    width: 100%;
+}
+
+.una-login-body {
+    padding: 1.4rem 1.75rem 1.75rem;
+}
+
+.una-login-section {
+    text-align: center;
+    font-size: 0.78rem;
+    color: #64748B;
+    margin-bottom: 1.25rem;
+}
+
+.una-login-label {
+    display: block;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #334155;
+    margin-bottom: 0.35rem;
+}
+
+.una-login-input {
+    background-color: #F8FAFC;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 0.58rem 0.8rem;
+    font-size: 0.9rem;
+}
+
+.una-login-input:focus {
+    background-color: #fff;
+    border-color: var(--una-navy);
+    box-shadow: 0 0 0 3px rgba(46, 109, 180, 0.18);
+}
+
+.una-login-pw-wrap {
+    position: relative;
+}
+
+.una-login-pw-wrap .una-login-input {
+    padding-right: 2.5rem;
+}
+
+.una-login-eye {
+    position: absolute;
+    right: 0.5rem;
+    top: 50%;
+    transform: translateY(-50%);
+    border: none;
+    background: transparent;
+    color: #64748B;
+    padding: 0.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    border-radius: 4px;
+}
+
+.una-login-eye:hover {
+    color: var(--una-navy);
+}
+
+.una-login-submit {
+    width: 100%;
+    background-color: #9B161B;
+    border: 1px solid #9B161B;
+    color: #fff;
+    font-weight: 600;
+    font-size: 0.92rem;
+    padding: 0.65rem 1rem;
+    border-radius: 6px;
+    transition: background-color 0.15s ease;
+}
+
+.una-login-submit:hover:not(:disabled) {
+    background-color: #821115;
+    border-color: #821115;
+    color: #fff;
+}
+
+.una-login-submit:disabled {
+    opacity: 0.65;
+}
+
+.una-login-caption {
+    margin-top: 1rem;
+    font-size: 0.74rem;
+    color: rgba(255, 255, 255, 0.85);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+    text-align: center;
+}
+
+.una-required::after {
+    content: " *";
+    color: var(--una-crimson);
+    font-weight: 700;
+}
+
+.una-empty {
+    text-align: center;
+    padding: 2.25rem 1rem;
+    color: var(--una-muted);
+    background: #F8FAFC;
+    border: 1px dashed var(--una-border);
+    border-radius: 0.5rem;
+}
+
+@keyframes una-fade-in {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes una-slide-up {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@media (max-width: 860px) {
+    .una-shell {
+        flex-direction: column;
+    }
+
+    .una-sidebar {
+        width: 100%;
+        position: static;
+        align-self: stretch;
+        height: auto;
+        overflow-y: visible;
+        border-right: none;
+        border-bottom: 3px solid var(--una-crimson);
+    }
+
+    .una-nav-label {
+        display: none;
+    }
+
+    .una-nav {
+        flex-direction: row;
+        flex-wrap: wrap;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.001ms !important;
+        transition-duration: 0.001ms !important;
+    }
+}

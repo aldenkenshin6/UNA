@@ -1,0 +1,525 @@
+@page "/admin"
+@inject DashboardService Dashboards
+@inject BreadcrumbService Breadcrumbs
+@inject NavigationManager Nav
+
+<AccessGuard RequiredRole="UserRole.Administrator">
+    <PageTitle>Admin Dashboard — UNA</PageTitle>
+
+    <div class="una-page-header">
+        <div>
+            <h1 class="una-page-title">Administrator Dashboard</h1>
+            <p class="una-page-subtitle">Organization-wide CBSS descriptive analytics, workload overview, and masked client activity.</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="/admin/decision-support" class="btn btn-outline-primary">Decision Support System</a>
+            <a href="/admin/reports" class="btn btn-una-crimson">Review Consolidated Reports</a>
+            <a href="/admin/users" class="btn btn-una-primary">User Management</a>
+            <a href="/admin/clients" class="btn btn-outline-secondary">All Clients</a>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="alert alert-danger" role="alert">@_error</div>
+    }
+    else if (_data is null)
+    {
+        <p class="text-muted">Loading administrator dashboard…</p>
+    }
+    else
+    {
+        <section aria-label="Organization totals" class="una-kpi-grid">
+            <div class="una-kpi">
+                <div class="una-kpi__label">Total Registered Clients</div>
+                <div class="una-kpi__value">@_data.TotalClients</div>
+                <div class="una-kpi__note">@_data.ActiveCases active &middot; @_data.CompletedCases completed</div>
+            </div>
+            <div class="una-kpi una-kpi--blue">
+                <div class="una-kpi__label">Focal Persons &amp; Reviews</div>
+                <div class="una-kpi__value">@_data.FocalPersonCount</div>
+                <div class="una-kpi__note">@_data.PendingIntakeReviews pending intake review(s)</div>
+            </div>
+            <div class="una-kpi una-kpi--warn">
+                <div class="una-kpi__label">Reports Submitted</div>
+                <div class="una-kpi__value">@_data.Submitted</div>
+                <div class="una-kpi__note">@_data.Drafts draft &middot; @_data.Approved approved</div>
+            </div>
+            <div class="una-kpi una-kpi--crimson">
+                <div class="una-kpi__label">Total Service Hours</div>
+                <div class="una-kpi__value">@_data.TotalServiceHours.ToString("0.##")</div>
+                <div class="una-kpi__note">@_data.TotalReferrals formal referral(s) recorded</div>
+            </div>
+        </section>
+
+        <section aria-label="Administrative indicators" class="una-card una-card--accent mb-3">
+            <div class="una-card__header">
+                <h2 class="una-card__title">Operational Indicators</h2>
+            </div>
+            <div class="una-card__body">
+                <div class="row g-3">
+                    @foreach (var ind in _data.Indicators)
+                    {
+                        <div class="col-6 col-md-4 col-lg">
+                            <div class="p-3 border rounded bg-light h-100">
+                                <div class="small text-muted fw-semibold">@ind.Label</div>
+                                <div class="fs-4 fw-bold" style="color:var(--una-navy);">@ind.Value</div>
+                                @if (!string.IsNullOrWhiteSpace(ind.Note))
+                                {
+                                    <div class="small text-muted">@ind.Note</div>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </section>
+
+        <section aria-label="Descriptive operational charts" class="row g-3 mb-3">
+            <div class="col-lg-6">
+                <ChartCanvas Title="Monthly Client &amp; Referral Trends"
+                             Spec="@CombinedClientAndReferralTrendsSpec(_data)"
+                             EmptyMessage="No monthly registrations or referrals recorded." />
+            </div>
+            <div class="col-lg-6">
+                <ChartCanvas Title="Case-Status Distribution"
+                             Spec="@ToSpec(ChartKind.Bar, "Cases", _data.StatusDistribution)"
+                             EmptyMessage="No cases recorded." />
+            </div>
+            <div class="col-lg-6">
+                <ChartCanvas Title="Clients by Sector"
+                             Spec="@ToSpec(ChartKind.Bar, "Clients", _data.SectorDistribution, horizontal: true)"
+                             EmptyMessage="No sector data available." />
+            </div>
+            <div class="col-lg-6">
+                <ChartCanvas Title="Service Hours by Sector"
+                             Spec="@ToSpec(ChartKind.Bar, "Service Hours", _data.ServiceHoursBySector, horizontal: true)"
+                             EmptyMessage="No service hours recorded." />
+            </div>
+            <div class="col-lg-6">
+                <ChartCanvas Title="Assistance &amp; Presenting Concern Distribution"
+                             Spec="@ToSpec(ChartKind.Bar, "Clients", _data.ConcernDistribution, horizontal: true)"
+                             EmptyMessage="No concern data recorded." />
+            </div>
+            <div class="col-lg-3">
+                <ChartCanvas Title="Client Demographics (Sex)"
+                             Spec="@ToSpec(ChartKind.Doughnut, "Clients", _data.SexDistribution)"
+                             EmptyMessage="No demographic data available." />
+            </div>
+            <div class="col-lg-3">
+                <ChartCanvas Title="Accomplishment Report Status"
+                             Spec="@ToSpec(ChartKind.Doughnut, "Reports", _data.ReportStatus)"
+                             EmptyMessage="No reports recorded." />
+            </div>
+            <div class="col-lg-6">
+                <ChartCanvas Title="Monthly Submitted / Approved Report Clients &amp; Hours"
+                             Spec="@CombinedPeriodSpec(_data)"
+                             EmptyMessage="No submitted or approved monthly reports." />
+            </div>
+            <div class="col-lg-6">
+                <ChartCanvas Title="Quarterly Submitted / Approved Report Clients &amp; Hours"
+                             Spec="@CombinedQuarterlySpec(_data)"
+                             EmptyMessage="No submitted or approved quarterly reports." />
+            </div>
+        </section>
+
+        <!-- Focal Person Workload Indicators (transferred from Decision Support) -->
+        <div class="una-card una-card--accent mb-3">
+            <div class="una-card__header">
+                <h2 class="una-card__title">Focal Person Workload Overview</h2>
+                <a href="/admin/users" class="btn btn-sm btn-outline-primary">Manage Users &amp; Sectors</a>
+            </div>
+            @{
+                var pagedWorkload = PagedWorkload;
+            }
+            <div class="una-card__body pb-2">
+                <div class="una-filters mb-0">
+                    <div class="una-filter-field">
+                        <label for="adm-wl-q">Search</label>
+                        <input id="adm-wl-q" class="form-control form-control-sm"
+                               value="@_workloadSearch" @oninput="OnWorkloadSearchChanged"
+                               placeholder="Focal Person name…" />
+                    </div>
+                    <div class="una-filter-field">
+                        <label for="adm-wl-sec">Assigned Sector</label>
+                        <select id="adm-wl-sec" class="form-select form-select-sm"
+                                value="@_workloadSector" @onchange="OnWorkloadSectorChanged">
+                            <option value="">All Sectors</option>
+                            <option value="__unassigned__">Unassigned</option>
+                            @foreach (var opt in SectorCatalog.AssignableOptions)
+                            {
+                                <option value="@opt.StorageValue">@opt.DisplayLabel</option>
+                            }
+                        </select>
+                    </div>
+                    <div>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ClearWorkloadFilters">Clear</button>
+                    </div>
+                </div>
+            </div>
+            @if (pagedWorkload.Items.Count == 0)
+            {
+                <div class="p-3"><div class="una-empty">No Focal Person workload records match the current filters.</div></div>
+            }
+            else
+            {
+                <div class="una-table-wrap">
+                    <table class="una-table">
+                        <thead>
+                            <tr>
+                                <th>Focal Person</th>
+                                <th>Assigned Sector</th>
+                                <th class="text-end">Assigned Clients</th>
+                                <th class="text-end">Permitted Caseload</th>
+                                <th class="text-end">Active</th>
+                                <th class="text-end">Confirmed</th>
+                                <th class="text-end">Closed</th>
+                                <th class="text-end">Service Hours</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var w in pagedWorkload.Items)
+                            {
+                                <tr>
+                                    <td class="fw-semibold" style="color:var(--una-navy);">@w.FocalPersonName</td>
+                                    <td>@(w.Sector ?? "—")</td>
+                                    <td class="text-end">@w.Clients</td>
+                                    <td class="text-end text-muted">@w.PermittedCaseload</td>
+                                    <td class="text-end">@w.ActiveCases</td>
+                                    <td class="text-end">@w.Confirmed</td>
+                                    <td class="text-end">@w.Closed</td>
+                                    <td class="text-end fw-semibold">@w.ServiceHours.ToString("0.##")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <PaginationBar Info="pagedWorkload.Info"
+                               AlwaysVisible="true"
+                               AriaLabel="Focal person workload pagination"
+                               OnPageChanged="p => _workloadPage = p" />
+            }
+        </div>
+
+        <!-- Recent Transactions (Referrals & Completed Cases — Masked) -->
+        <div class="una-card mb-3">
+            <div class="una-card__header">
+                <h2 class="una-card__title">Recent Transactions (Masked Identities)</h2>
+            </div>
+            @if (_data.RecentTransactions.Count == 0)
+            {
+                <div class="p-3"><div class="una-empty">No recent transactions recorded yet.</div></div>
+            }
+            else
+            {
+                var pagedTx = PagedTransactions;
+                <div class="una-card__body pb-2">
+                    <div class="una-filters mb-0">
+                        <div class="una-filter-field">
+                            <label for="adm-tx-q">Search</label>
+                            <input id="adm-tx-q" class="form-control form-control-sm"
+                                   value="@_txSearch" @oninput="OnTxSearchChanged"
+                                   placeholder="Masked name, office, or concern…" />
+                        </div>
+                        <div class="una-filter-field">
+                            <label for="adm-tx-type">Transaction Type</label>
+                            <select id="adm-tx-type" class="form-select form-select-sm"
+                                    value="@_txType" @onchange="OnTxTypeChanged">
+                                <option value="">All Types</option>
+                                <option value="Referral">Referral</option>
+                                <option value="Confirmed">Confirmed</option>
+                                <option value="Closed">Closed</option>
+                            </select>
+                        </div>
+                        <div>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ClearTxFilters">Clear</button>
+                        </div>
+                    </div>
+                </div>
+                @if (pagedTx.Items.Count == 0)
+                {
+                    <div class="p-3"><div class="una-empty">No recent transactions match the current filters.</div></div>
+                }
+                else
+                {
+                    <div class="una-table-wrap">
+                        <table class="una-table">
+                            <thead><tr><th>Client (Masked)</th><th>Type</th><th>Sector</th><th>Details</th><th>Date</th></tr></thead>
+                            <tbody>
+                                @foreach (var t in pagedTx.Items)
+                                {
+                                    var id = t.ClientId;
+                                    <tr class="una-row-link"
+                                        tabindex="0"
+                                        role="button"
+                                        aria-label="Open masked client record @t.MaskedClientName"
+                                        @onclick="() => OpenClient(id)"
+                                        @onkeydown="(e) => OnRowKey(e, id)">
+                                        <td class="fw-semibold" style="color:var(--una-navy);">@t.MaskedClientName</td>
+                                        <td><span class="badge text-bg-light border">@t.TransactionType</span></td>
+                                        <td class="small">@t.Sector</td>
+                                        <td class="small">@t.Summary</td>
+                                        <td class="text-nowrap">@DateDisplay.Date(t.TransactionDate)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <PaginationBar Info="pagedTx.Info"
+                                   AlwaysVisible="true"
+                                   AriaLabel="Recent transactions pagination"
+                                   OnPageChanged="p => _txPage = p" />
+                }
+            }
+        </div>
+
+        <!-- Recent Clients (Masked Identities) -->
+        <div class="una-card">
+            <div class="una-card__header">
+                <h2 class="una-card__title">Recent Clients (Masked Identities)</h2>
+                <a href="/admin/clients" class="btn btn-sm btn-outline-primary">View All Clients</a>
+            </div>
+            @if (_data.RecentClients.Count == 0)
+            {
+                <div class="p-3"><div class="una-empty">No clients registered yet.</div></div>
+            }
+            else
+            {
+                var pagedRecent = PagedRecentClients;
+                <div class="una-card__body pb-2">
+                    <div class="una-filters mb-0">
+                        <div class="una-filter-field">
+                            <label for="dash-recent-q">Search</label>
+                            <input id="dash-recent-q" class="form-control form-control-sm"
+                                   value="@_recentSearch" @oninput="OnRecentSearchChanged"
+                                   placeholder="Masked name or concern…" />
+                        </div>
+                        <div class="una-filter-field">
+                            <label for="dash-recent-sector">Sector</label>
+                            <select id="dash-recent-sector" class="form-select form-select-sm"
+                                    value="@_recentSector" @onchange="OnRecentSectorChanged">
+                                <option value="">All Sectors</option>
+                                @foreach (var opt in SectorCatalog.AssignableOptions)
+                                {
+                                    <option value="@opt.StorageValue">@opt.DisplayLabel</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="una-filter-field">
+                            <label for="dash-recent-status">Status</label>
+                            <select id="dash-recent-status" class="form-select form-select-sm"
+                                    value="@_recentStatus" @onchange="OnRecentStatusChanged">
+                                <option value="">All Statuses</option>
+                                @foreach (var st in EnumLabels.AllStatuses)
+                                {
+                                    <option value="@st.ToString()">@st.Label()</option>
+                                }
+                            </select>
+                        </div>
+                        <div>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ClearRecentFilters">Clear</button>
+                        </div>
+                    </div>
+                </div>
+                @if (pagedRecent.Items.Count == 0)
+                {
+                    <div class="p-3"><div class="una-empty">No recent clients match the current filters.</div></div>
+                }
+                else
+                {
+                    <div class="una-table-wrap">
+                        <table class="una-table">
+                            <thead>
+                                <tr>
+                                    <th>Client (Masked)</th>
+                                    <th>Sector</th>
+                                    <th>Concern</th>
+                                    <th>Status</th>
+                                    <th>Date Registered</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var c in pagedRecent.Items)
+                                {
+                                    var id = c.Id;
+                                    <tr class="una-row-link"
+                                        tabindex="0"
+                                        role="button"
+                                        aria-label="Open masked client record @c.MaskedName"
+                                        @onclick="() => OpenClient(id)"
+                                        @onkeydown="(e) => OnRowKey(e, id)">
+                                        <td class="fw-semibold" style="color:var(--una-navy);">@c.MaskedName</td>
+                                        <td>@c.Sector</td>
+                                        <td>@c.Concern</td>
+                                        <td><StatusBadge Case="c.Status" /></td>
+                                        <td class="text-nowrap">@DateDisplay.Date(c.RegisteredDate)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <PaginationBar Info="pagedRecent.Info"
+                                   AlwaysVisible="true"
+                                   AriaLabel="Recent clients pagination"
+                                   OnPageChanged="p => _recentPage = p" />
+                }
+            }
+        </div>
+    }
+</AccessGuard>
+
+@code {
+    private const int RecentPageSize = Paging.ManagementPageSize;
+    private AdminDashboardData? _data;
+    private string? _error;
+
+    private string _recentSearch = "";
+    private string _recentSector = "";
+    private string _recentStatus = "";
+    private int _recentPage = 1;
+
+    private string _workloadSearch = "";
+    private string _workloadSector = "";
+    private int _workloadPage = 1;
+
+    private string _txSearch = "";
+    private string _txType = "";
+    private int _txPage = 1;
+
+    private IEnumerable<WorkloadRow> FilteredWorkload
+    {
+        get
+        {
+            if (_data is null) return Enumerable.Empty<WorkloadRow>();
+            IEnumerable<WorkloadRow> q = _data.Workload;
+            if (!string.IsNullOrWhiteSpace(_workloadSearch))
+            {
+                var term = _workloadSearch.Trim();
+                q = q.Where(w => w.FocalPersonName.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+            if (_workloadSector == "__unassigned__")
+                q = q.Where(w => string.IsNullOrWhiteSpace(w.Sector));
+            else if (!string.IsNullOrWhiteSpace(_workloadSector))
+                q = q.Where(w => w.Sector == _workloadSector);
+            return q;
+        }
+    }
+
+    private PagedResult<WorkloadRow> PagedWorkload => Paging.Page(FilteredWorkload, _workloadPage, RecentPageSize);
+
+    private IEnumerable<AdminTransactionRow> FilteredTransactions
+    {
+        get
+        {
+            if (_data is null) return Enumerable.Empty<AdminTransactionRow>();
+            IEnumerable<AdminTransactionRow> q = _data.RecentTransactions;
+            if (!string.IsNullOrWhiteSpace(_txSearch))
+            {
+                var term = _txSearch.Trim();
+                q = q.Where(t =>
+                    t.MaskedClientName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    t.Summary.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    t.Sector.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+            if (!string.IsNullOrWhiteSpace(_txType))
+                q = q.Where(t => string.Equals(t.TransactionType, _txType, StringComparison.OrdinalIgnoreCase));
+            return q;
+        }
+    }
+
+    private PagedResult<AdminTransactionRow> PagedTransactions => Paging.Page(FilteredTransactions, _txPage, RecentPageSize);
+
+    private IEnumerable<MaskedClientRow> FilteredRecentClients
+    {
+        get
+        {
+            if (_data is null) return Enumerable.Empty<MaskedClientRow>();
+            IEnumerable<MaskedClientRow> q = _data.RecentClients;
+            if (!string.IsNullOrWhiteSpace(_recentSearch))
+            {
+                var term = _recentSearch.Trim();
+                q = q.Where(c =>
+                    c.MaskedName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    c.Concern.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+            if (!string.IsNullOrWhiteSpace(_recentSector))
+                q = q.Where(c => c.Sector == _recentSector);
+            if (!string.IsNullOrWhiteSpace(_recentStatus) && Enum.TryParse<CaseStatus>(_recentStatus, out var st))
+                q = q.Where(c => c.Status == st);
+            return q;
+        }
+    }
+
+    private PagedResult<MaskedClientRow> PagedRecentClients => Paging.Page(FilteredRecentClients, _recentPage, RecentPageSize);
+
+    private void OnWorkloadSearchChanged(ChangeEventArgs e) { _workloadSearch = e.Value?.ToString() ?? ""; _workloadPage = 1; }
+    private void OnWorkloadSectorChanged(ChangeEventArgs e) { _workloadSector = e.Value?.ToString() ?? ""; _workloadPage = 1; }
+    private void ClearWorkloadFilters() { _workloadSearch = ""; _workloadSector = ""; _workloadPage = 1; }
+
+    private void OnTxSearchChanged(ChangeEventArgs e) { _txSearch = e.Value?.ToString() ?? ""; _txPage = 1; }
+    private void OnTxTypeChanged(ChangeEventArgs e) { _txType = e.Value?.ToString() ?? ""; _txPage = 1; }
+    private void ClearTxFilters() { _txSearch = ""; _txType = ""; _txPage = 1; }
+
+    private void OnRecentSearchChanged(ChangeEventArgs e) { _recentSearch = e.Value?.ToString() ?? ""; _recentPage = 1; }
+    private void OnRecentSectorChanged(ChangeEventArgs e) { _recentSector = e.Value?.ToString() ?? ""; _recentPage = 1; }
+    private void OnRecentStatusChanged(ChangeEventArgs e) { _recentStatus = e.Value?.ToString() ?? ""; _recentPage = 1; }
+    private void ClearRecentFilters() { _recentSearch = ""; _recentSector = ""; _recentStatus = ""; _recentPage = 1; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Breadcrumbs.SetForRole(UserRole.Administrator);
+        var res = await Dashboards.GetAdminAsync();
+        if (!res.Success) _error = res.Message;
+        else _data = res.Value;
+    }
+
+    private static ChartSpec ToSpec(ChartKind kind, string label, Series s, bool horizontal = false) => new()
+    {
+        Kind = kind,
+        Labels = s.Labels,
+        Horizontal = horizontal,
+        Datasets = new[] { new ChartDataset(label, s.Values) }
+    };
+
+    private static ChartSpec CombinedClientAndReferralTrendsSpec(AdminDashboardData d)
+    {
+        var labels = d.MonthlyCaseVolume.Labels.Union(d.MonthlyReferralVolume.Labels).ToList();
+        var clientMap = d.MonthlyCaseVolume.Labels.Zip(d.MonthlyCaseVolume.Values).ToDictionary(x => x.First, x => x.Second);
+        var refMap = d.MonthlyReferralVolume.Labels.Zip(d.MonthlyReferralVolume.Values).ToDictionary(x => x.First, x => x.Second);
+        return new ChartSpec
+        {
+            Kind = ChartKind.Line,
+            Labels = labels,
+            Datasets = new[]
+            {
+                new ChartDataset("Clients Registered", labels.Select(l => clientMap.GetValueOrDefault(l)).ToList(), "#0B2A5B", Dashed: false, FillArea: true),
+                new ChartDataset("Referrals Recorded", labels.Select(l => refMap.GetValueOrDefault(l)).ToList(), "#C8102E", Dashed: false, FillArea: false)
+            }
+        };
+    }
+
+    private static ChartSpec CombinedPeriodSpec(AdminDashboardData d) => new()
+    {
+        Kind = ChartKind.Bar,
+        Labels = d.ReportedClientsByPeriod.Labels,
+        Datasets = new[]
+        {
+            new ChartDataset("Monthly Unique Clients", d.ReportedClientsByPeriod.Values, "#0B2A5B"),
+            new ChartDataset("Monthly Hours", d.ReportedHoursByPeriod.Values, "#C8102E")
+        }
+    };
+
+    private static ChartSpec CombinedQuarterlySpec(AdminDashboardData d) => new()
+    {
+        Kind = ChartKind.Bar,
+        Labels = d.QuarterlyReportedClients.Labels,
+        Datasets = new[]
+        {
+            new ChartDataset("Quarterly Unique Clients", d.QuarterlyReportedClients.Values, "#0B2A5B"),
+            new ChartDataset("Quarterly Hours", d.QuarterlyReportedHours.Values, "#C8102E")
+        }
+    };
+
+    private void OpenClient(string id) => Nav.NavigateTo($"/admin/clients/{id}");
+    private void OnRowKey(KeyboardEventArgs e, string id) { if (e.Key is "Enter" or " ") OpenClient(id); }
+}

@@ -1,0 +1,112 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@if (IsOpen)
+{
+    <div class="una-modal-backdrop" @onclick="OnBackdropClick">
+        <div id="@_modalId"
+             class="una-modal una-modal--@Size"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="@_titleId"
+             tabindex="-1"
+             @onclick:stopPropagation="true">
+            <div class="una-modal__header">
+                <h2 id="@_titleId" class="una-modal__title">@Title</h2>
+                <button type="button"
+                        class="una-modal__close"
+                        aria-label="Close dialog"
+                        disabled="@DisableClose"
+                        @onclick="CloseAsync">
+                    &times;
+                </button>
+            </div>
+
+            <div class="una-modal__body">
+                @ChildContent
+            </div>
+
+            @if (Footer is not null)
+            {
+                <div class="una-modal__footer">
+                    @Footer
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private readonly string _modalId = $"una-modal-{Guid.NewGuid():N}";
+    private readonly string _titleId = $"una-modal-title-{Guid.NewGuid():N}";
+    private IJSObjectReference? _ui;
+    private DotNetObjectReference<UnaModal>? _selfRef;
+    private bool _wasOpen;
+
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    /// <summary>sm | md | lg | xl</summary>
+    [Parameter] public string Size { get; set; } = "md";
+    [Parameter] public bool CloseOnBackdrop { get; set; } = true;
+    [Parameter] public bool CloseOnEscape { get; set; } = true;
+    [Parameter] public bool DisableClose { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Footer { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (IsOpen && !_wasOpen)
+        {
+            _wasOpen = true;
+            _ui ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/una-ui.js");
+            _selfRef ??= DotNetObjectReference.Create(this);
+            await _ui.InvokeVoidAsync("openModal", _modalId, _selfRef, CloseOnEscape && !DisableClose);
+        }
+        else if (!IsOpen && _wasOpen)
+        {
+            _wasOpen = false;
+            await ReleaseFocusAsync();
+        }
+    }
+
+    [JSInvokable]
+    public async Task HandleEscape()
+    {
+        if (!DisableClose && CloseOnEscape)
+            await CloseAsync();
+    }
+
+    private async Task OnBackdropClick()
+    {
+        if (!DisableClose && CloseOnBackdrop)
+            await CloseAsync();
+    }
+
+    public async Task CloseAsync()
+    {
+        if (DisableClose) return;
+        await IsOpenChanged.InvokeAsync(false);
+        if (OnClose.HasDelegate) await OnClose.InvokeAsync();
+    }
+
+    private async Task ReleaseFocusAsync()
+    {
+        if (_ui is null) return;
+        try { await _ui.InvokeVoidAsync("closeModal", _modalId); }
+        catch (JSDisconnectedException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_wasOpen) await ReleaseFocusAsync();
+        _selfRef?.Dispose();
+        if (_ui is not null)
+        {
+            try { await _ui.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+}

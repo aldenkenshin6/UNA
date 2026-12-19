@@ -1,0 +1,13 @@
+@page "/"
+@inject ISessionContext Session
+@inject NavigationManager Nav
+
+@code {
+    protected override void OnInitialized()
+    {
+        if (Session.CurrentUser is { } user)
+            Nav.NavigateTo(AuthService.HomeRoute(user), replace: true);
+        else
+            Nav.NavigateTo("/login", replace: true);
+    }
+}
